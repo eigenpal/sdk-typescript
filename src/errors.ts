@@ -1,129 +1,154 @@
-import type { ApiErrorEnvelope } from './generated/types.gen';
+import type { ApiErrorEnvelope } from './generated/types.gen.js';
 
 /**
  * Base class for every error the SDK throws.
  *
- * Sub-classes are dispatched on HTTP status: `EigenpalAuthError` for 401,
- * `EigenpalForbiddenError` for 403, `EigenpalNotFoundError` for 404,
- * `EigenpalConflictError` for 409, `EigenpalPayloadTooLargeError` for 413,
- * `EigenpalRateLimitError` for 429, `EigenpalServerError` for 5xx.
- * Validation failures (400) come back as `EigenpalValidationError` with
+ * Sub-classes are dispatched on HTTP status: `EigenPalAuthError` for 401,
+ * `EigenPalForbiddenError` for 403, `EigenPalNotFoundError` for 404,
+ * `EigenPalConflictError` for 409, `EigenPalPayloadTooLargeError` for 413,
+ * `EigenPalRateLimitError` for 429, `EigenPalServerError` for 5xx.
+ * Validation failures (400) come back as `EigenPalValidationError` with
  * the parsed `issues[]` from the canonical `ApiErrorEnvelope`.
  */
-export class EigenpalError extends Error {
+export class EigenPalError extends Error {
   readonly status: number;
+  /** The server's stable error word (`not_live`, `approval_required`, `not_found`, ...): branch on it. */
+  readonly code?: string;
+  /** What to do next, from the server. */
+  readonly hint?: string;
   readonly requestId?: string;
   readonly envelope?: ApiErrorEnvelope;
 
   constructor(message: string, opts: { status: number; envelope?: ApiErrorEnvelope }) {
     super(message);
-    this.name = 'EigenpalError';
+    this.name = 'EigenPalError';
     this.status = opts.status;
+    this.code = opts.envelope?.code;
+    this.hint = opts.envelope?.hint;
     this.requestId = opts.envelope?.requestId;
     this.envelope = opts.envelope;
   }
 }
 
-export class EigenpalAuthError extends EigenpalError {
+/** The server's sentence for an error envelope. */
+const said = (envelope: ApiErrorEnvelope | undefined, fallback: string) =>
+  envelope?.message ?? envelope?.issues?.[0]?.message ?? fallback;
+
+export class EigenPalAuthError extends EigenPalError {
   constructor(envelope?: ApiErrorEnvelope) {
     super(
-      envelope?.issues?.[0]?.message ??
+      said(
+        envelope,
         'Invalid or missing API key. Generate one at studio.eigenpal.com → Settings → API Keys; ' +
-          'pass it as `new EigenpalClient({ apiKey })` or set EIGENPAL_API_KEY.',
+          'pass it as `new EigenPalClient({ apiKey })` or set EIGENPAL_API_KEY.'
+      ),
       { status: 401, envelope }
     );
-    this.name = 'EigenpalAuthError';
+    this.name = 'EigenPalAuthError';
   }
 }
 
-export class EigenpalForbiddenError extends EigenpalError {
+export class EigenPalForbiddenError extends EigenPalError {
   constructor(envelope?: ApiErrorEnvelope) {
-    super(envelope?.issues?.[0]?.message ?? 'forbidden', { status: 403, envelope });
-    this.name = 'EigenpalForbiddenError';
+    super(said(envelope, 'forbidden'), { status: 403, envelope });
+    this.name = 'EigenPalForbiddenError';
   }
 }
 
-export class EigenpalNotFoundError extends EigenpalError {
+export class EigenPalNotFoundError extends EigenPalError {
   constructor(envelope?: ApiErrorEnvelope) {
-    super(envelope?.issues?.[0]?.message ?? 'not found', { status: 404, envelope });
-    this.name = 'EigenpalNotFoundError';
+    super(said(envelope, 'not found'), { status: 404, envelope });
+    this.name = 'EigenPalNotFoundError';
   }
 }
 
-export class EigenpalValidationError extends EigenpalError {
+export class EigenPalValidationError extends EigenPalError {
   readonly issues: ApiErrorEnvelope['issues'];
 
   constructor(envelope: ApiErrorEnvelope) {
     const first = envelope.issues?.[0];
-    super(first ? `${first.field}: ${first.message}` : 'validation error', {
+    super(envelope.message ?? (first ? `${first.field}: ${first.message}` : 'validation error'), {
       status: 400,
       envelope,
     });
-    this.name = 'EigenpalValidationError';
+    this.name = 'EigenPalValidationError';
     this.issues = envelope.issues;
   }
 }
 
 /** 409: the resource changed or already exists (e.g. a stale `expectedUpdatedAt`). */
-export class EigenpalConflictError extends EigenpalError {
+export class EigenPalConflictError extends EigenPalError {
   constructor(envelope?: ApiErrorEnvelope) {
-    super(envelope?.issues?.[0]?.message ?? 'conflict', { status: 409, envelope });
-    this.name = 'EigenpalConflictError';
+    super(said(envelope, 'conflict'), { status: 409, envelope });
+    this.name = 'EigenPalConflictError';
   }
 }
 
 /** 413: the request body or uploaded file is larger than the server accepts. */
-export class EigenpalPayloadTooLargeError extends EigenpalError {
+export class EigenPalPayloadTooLargeError extends EigenPalError {
   constructor(envelope?: ApiErrorEnvelope) {
-    super(envelope?.issues?.[0]?.message ?? 'payload too large', { status: 413, envelope });
-    this.name = 'EigenpalPayloadTooLargeError';
+    super(said(envelope, 'payload too large'), { status: 413, envelope });
+    this.name = 'EigenPalPayloadTooLargeError';
   }
 }
 
-export class EigenpalRateLimitError extends EigenpalError {
+export class EigenPalRateLimitError extends EigenPalError {
   /** Seconds until the next request may succeed. From `Retry-After`. */
   readonly retryAfter?: number;
 
   constructor(envelope?: ApiErrorEnvelope, retryAfter?: number) {
-    super('rate limit exceeded', { status: 429, envelope });
-    this.name = 'EigenpalRateLimitError';
+    super(said(envelope, 'rate limit exceeded'), { status: 429, envelope });
+    this.name = 'EigenPalRateLimitError';
     this.retryAfter = retryAfter;
   }
 }
 
-export class EigenpalServerError extends EigenpalError {
+export class EigenPalServerError extends EigenPalError {
   constructor(status: number, envelope?: ApiErrorEnvelope) {
-    super(envelope?.issues?.[0]?.message ?? 'internal server error', { status, envelope });
-    this.name = 'EigenpalServerError';
+    super(said(envelope, 'internal server error'), { status, envelope });
+    this.name = 'EigenPalServerError';
   }
 }
 
-export class EigenpalTimeoutError extends EigenpalError {
-  constructor(message = 'operation timed out') {
+/** A request or a wait ran out. A wait carries the last record it saw in `record`. */
+export class EigenPalTimeoutError extends EigenPalError {
+  readonly record?: unknown;
+
+  constructor(message = 'operation timed out', record?: unknown) {
     super(message, { status: 0 });
-    this.name = 'EigenpalTimeoutError';
+    this.name = 'EigenPalTimeoutError';
+    this.record = record;
   }
 }
 
 /**
  * Map an HTTP response into the appropriate typed error. Used by the
- * `EigenpalClient` facade to wrap raw fetch errors before they bubble to user
+ * `EigenPalClient` facade to wrap raw fetch errors before they bubble to user
  * code.
  */
 export function errorFromResponse(
   status: number,
   envelope: ApiErrorEnvelope | undefined,
   retryAfter?: number
-): EigenpalError {
-  if (status === 400) return new EigenpalValidationError(envelope ?? { issues: [], requestId: '' });
-  if (status === 401) return new EigenpalAuthError(envelope);
-  if (status === 403) return new EigenpalForbiddenError(envelope);
-  if (status === 404) return new EigenpalNotFoundError(envelope);
-  if (status === 409) return new EigenpalConflictError(envelope);
-  if (status === 413) return new EigenpalPayloadTooLargeError(envelope);
-  if (status === 429) return new EigenpalRateLimitError(envelope, retryAfter);
-  if (status >= 500) return new EigenpalServerError(status, envelope);
-  return new EigenpalError(envelope?.issues?.[0]?.message ?? `unexpected status ${status}`, {
+): EigenPalError {
+  if (status === 400)
+    return new EigenPalValidationError(
+      envelope ?? {
+        code: 'validation_failed',
+        message: 'The request was refused.',
+        hint: 'Check the request against the API reference.',
+        issues: [],
+        requestId: '',
+      }
+    );
+  if (status === 401) return new EigenPalAuthError(envelope);
+  if (status === 403) return new EigenPalForbiddenError(envelope);
+  if (status === 404) return new EigenPalNotFoundError(envelope);
+  if (status === 409) return new EigenPalConflictError(envelope);
+  if (status === 413) return new EigenPalPayloadTooLargeError(envelope);
+  if (status === 429) return new EigenPalRateLimitError(envelope, retryAfter);
+  if (status >= 500) return new EigenPalServerError(status, envelope);
+  return new EigenPalError(said(envelope, `unexpected status ${status}`), {
     status,
     envelope,
   });

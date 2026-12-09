@@ -1,2783 +1,592 @@
-# @eigenpal/sdk reference
-
-## Quick example
-
-```ts
-import { EigenpalClient } from '@eigenpal/sdk';
-
-const client = new EigenpalClient({ apiKey: process.env.EIGENPAL_API_KEY });
-
-// Small files use multipart; larger files are pre-uploaded automatically.
-const result = await client.run(
-  'workflows.extract-invoice',
-  { contract: file }, // File / Blob / { content, filename, mimeType }
-  { waitForCompletion: 60 }
-);
-
-console.log(result.finished, result.output);
-```
-
-Set `multipartMaxBytes: null` or `EIGENPAL_MULTIPART_MAX_BYTES=none` to keep every run file on multipart for a self-hosted deployment.
-
-## Surface
-
-```
-client
-├── run
-├── rerun
-├── automations
-│   ├── list
-│   ├── get
-│   ├── move
-│   ├── delete
-│   ├── versions
-│   ├── sync
-│   ├── createVersion
-│   ├── dataset
-│   │   ├── export
-│   │   └── import
-│   ├── datasetReviewRequests
-│   │   ├── list
-│   │   ├── get
-│   │   ├── create
-│   │   ├── events
-│   │   ├── getItemFile
-│   │   ├── listItems
-│   │   ├── update
-│   │   └── updateItem
-│   ├── evaluators
-│   │   ├── get
-│   │   └── update
-│   ├── examples
-│   │   ├── list
-│   │   ├── get
-│   │   ├── create
-│   │   ├── delete
-│   │   ├── expectedFile
-│   │   │   ├── get
-│   │   │   ├── delete
-│   │   │   └── update
-│   │   ├── expectedFiles
-│   │   │   ├── list
-│   │   │   └── create
-│   │   ├── inputFile
-│   │   │   ├── get
-│   │   │   ├── delete
-│   │   │   └── update
-│   │   ├── inputFiles
-│   │   │   ├── list
-│   │   │   └── create
-│   │   ├── run
-│   │   └── update
-│   ├── experiments
-│   │   ├── list
-│   │   ├── get
-│   │   ├── cancel
-│   │   ├── create
-│   │   ├── createStream
-│   │   ├── export
-│   │   └── exportAll
-│   ├── promoteVersion
-│   ├── restoreVersion
-│   ├── reviews
-│   │   └── health
-│   └── triggers
-├── folders
-│   ├── list
-│   ├── get
-│   ├── create
-│   ├── delete
-│   └── update
-├── runs
-│   ├── list
-│   ├── get
-│   ├── artifacts
-│   │   ├── list
-│   │   └── download
-│   ├── cancel
-│   ├── events
-│   ├── getStep
-│   ├── promote
-│   ├── reviews
-│   │   ├── get
-│   │   ├── listExpected
-│   │   ├── copyOutputToExpected / uploadExpected
-│   │   ├── downloadExpected
-│   │   ├── renameExpected
-│   │   ├── deleteExpected
-│   │   ├── clear
-│   │   └── update
-│   ├── scores
-│   │   └── list
-│   ├── steps
-│   ├── trace
-│   │   └── get
-│   └── usage
-├── humanReviews
-│   ├── list
-│   ├── get
-│   ├── approve
-│   ├── confirmField
-│   ├── downloadFile
-│   └── reject
-├── files
-│   ├── get
-│   ├── download
-│   ├── delete
-│   ├── abortUpload
-│   ├── completeUpload
-│   ├── createUpload
-│   ├── getUpload
-│   ├── listUploadParts
-│   ├── presignUploadPart
-│   └── upload
-├── templates
-│   ├── list
-│   ├── get
-│   ├── create
-│   ├── createFromFileId
-│   ├── replace
-│   ├── replaceFromFileId
-│   ├── download
-│   └── delete
-├── emailServers
-│   ├── list
-│   ├── get
-│   ├── create
-│   ├── delete
-│   ├── update
-│   └── test
-├── auth
-│   └── check
-├── datasetReviewRequests
-│   └── list
-├── experiments
-│   └── resolve
-└── models
-    ├── list
-    └── parserReadiness
-```
-
-Start runs with `client.run(...)` and create a new run from a previous snapshot with `client.rerun(...)`.
-
-Run inspection, artifacts, traces, usage, events, and reviews live under `client.runs.*`, which maps to `/api/v1/runs`.
-
-Reusable upload-first files live under `client.files.*`; once a file is referenced by a run, Eigenpal snapshots it into run-scoped artifacts.
-
-## Client construction
-
-```ts
-import { EigenpalClient } from '@eigenpal/sdk';
-
-const client = new EigenpalClient({
-  apiKey: process.env.EIGENPAL_API_KEY,
-  // For self-hosted deployments:
-  baseUrl: process.env.EIGENPAL_BASE_URL,
-});
-```
-
-The constructor option always wins; the env var is a fallback so scripts don't have to write `{ apiKey: process.env.EIGENPAL_API_KEY }` explicitly.
-
-| Option              | Type                     | Default                                                         | Description                                                                                    |
-| ------------------- | ------------------------ | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `apiKey`            | `string`                 | `process.env.EIGENPAL_API_KEY`                                  | Bearer key from the dashboard.                                                                 |
-| `baseUrl`           | `string`                 | `process.env.EIGENPAL_BASE_URL` ?? `'https://api.eigenpal.com'` | API host. Set to your deployment for self-hosted.                                              |
-| `timeoutMs`         | `number`                 | `60_000`                                                        | Per-request timeout.                                                                           |
-| `multipartMaxBytes` | `number \| null`         | `EIGENPAL_MULTIPART_MAX_BYTES` ?? 4.5 MiB                       | Pre-upload run files above the aggregate multipart limit. `null` keeps all files on multipart. |
-| `maxRetries`        | `number`                 | `3`                                                             | Retries on 5xx / 429 / network errors.                                                         |
-| `fetch`             | `typeof fetch`           | global                                                          | Custom fetch (for tests / proxies).                                                            |
-| `defaultHeaders`    | `Record<string, string>` | `{}`                                                            | Extra headers attached to every request.                                                       |
-
-## Metadata
-
-### `client.auth.check`
-
-**`GET /v1/auth/check`**
+# TypeScript SDK reference
 
-Check API key identity
+<!-- Generated by scripts/sdk-gen from openapi.json and the CLI command table. Do not edit; run `bun sdk:generate`. -->
 
-Return the tenant, user, API key, and scope represented by the current API key.
+Every method is named after the CLI command it mirrors and calls the same route. Methods return the route's body; the types are in the generated types module.
 
-**Response**
-
-```ts
-// AuthCheckResponse
-```
+- [`client`](#client)
+- [`client.automations`](#clientautomations)
+- [`client.datasets.reviews`](#clientdatasetsreviews)
+- [`client.emailServers`](#clientemailServers)
+- [`client.experiments`](#clientexperiments)
+- [`client.files`](#clientfiles)
+- [`client.models`](#clientmodels)
+- [`client.projects`](#clientprojects)
+- [`client.releases`](#clientreleases)
+- [`client.reviews`](#clientreviews)
+- [`client.routes`](#clientroutes)
+- [`client.runs`](#clientruns)
+- [`client.variables`](#clientvariables)
 
-## Automations
+## client
 
-### `client.automations.list`
+### `client.status({ ...options })`
 
-**`GET /v1/automations`**
+Who and where you are, what differs from live, and each environment.
 
-List automations
+CLI: `eigenpal status` · Route: `GET /v1/projects/{id}/status`
 
-Returns workflows and agents through one runnable automation collection. Use `type` to narrow to workflows or agents, `search` to find automations by slug, name, or description, and `folderId` to list YAML workflows in a folder (`null` for root).
+Project: from the client (`project` option to override).
 
-**Query parameters**
+| Option         | Required | Description                                                                                     |
+| -------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `environments` |          | false skips the environments and the repository access check (no Git host calls). Default true. |
 
-| Name       | Type                    | Description                                                                                                                                                                                                                  |
-| ---------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search`   | `string`                | (optional)Substring match against slug, name, or description                                                                                                                                                                 |
-| `type`     | `"workflow" \| "agent"` | (optional)Filter by implementation type                                                                                                                                                                                      |
-| `folderId` | `string`                | (optional)Filter YAML workflows by folder. A folder id matches that folder; `null` matches unfiled workflows at root. Agent automations have no folders, so this filter excludes them. Cannot be combined with `type=agent`. |
-| `limit`    | `number`                | (optional)Maximum number of automations to return.                                                                                                                                                                           |
-| `offset`   | `number`                | (optional)Zero-based offset for paging through automations.                                                                                                                                                                  |
+### `client.run(automation, { ...options })`
 
-**Response**
+Run an automation and wait for the result. In a project folder the local source runs as a draft; nothing live changes.
 
-```ts
-// ListAutomationsResponse
-```
+CLI: `eigenpal run [<project>/]<automation>[@<version|range|live|branch|commit>] [file]` · Route: `POST /v1/runs` · Hand-written
 
-### `client.automations.get`
+Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-**`GET /v1/automations/:id`**
+Project: from the client (`project` option to override).
 
-Get automation
+### `client.eval(automation, { ...options })`
 
-Get one runnable workflow or agent automation by id or typed alias.
+Run the dataset as an experiment; report what failed. Nothing live changes.
 
-**Path parameters**
+CLI: `eigenpal eval <automation>[@<version|range|live|branch|commit>]` · Route: `POST /v1/automations/{id}/experiments` · Hand-written
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-**Response**
+### `client.release({ ...options })`
 
-```ts
-// AutomationDetail
-```
+Release this branch: it is built, merged only when the build passes (it never waits for evals), goes live and is tagged; its evals then score the live build.
 
-### `client.automations.move`
+CLI: `eigenpal release <patch|minor|major|X.Y.Z>` · Route: `POST /v1/projects/{id}/releases` · Hand-written
 
-**`PATCH /v1/automations/:id`**
+Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-Move workflow automation
+Project: from the client (`project` option to override).
 
-Move a YAML workflow between organizing folders. `folderPath` auto-creates missing workflow folders; empty or `/` files the workflow at root. Agent automations have no database folder model and are rejected. Identifiers match GET (workflow id, automation id, or `workflows.<slug>`).
+### `client.promote({ ...options })`
 
-**Example**
+Open the request that moves the latest release into the next environment. Merging the request is the approval.
 
-```ts
-await client.automations.move('workflows.extract-invoice', {
-  folderPath: 'billing/invoices',
-});
-await client.automations.move('workflows.extract-invoice', { folderId: null });
-```
+CLI: `eigenpal promote [version]` · Route: `POST /v1/projects/{id}/promote` · Hand-written
 
-**Path parameters**
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+Project: from the client (`project` option to override).
 
-**Request body**
+### `client.rollback({ ...options })`
 
-```ts
-// UpdateAutomationRequest
-```
+Make the previous live build (or a release) live again here.
 
-**Response**
+CLI: `eigenpal rollback [version]` · Route: `POST /v1/projects/{id}/rollback` · Hand-written
 
-```ts
-// AutomationDetail
-```
+Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-### `client.automations.delete`
+Project: from the client (`project` option to override).
 
-**`DELETE /v1/automations/:id`**
+### `client.api(method, path, { query, body })`
 
-Delete automation
+Call the REST API with your sign-in and print the response body. For everything without a command.
 
-Delete a workflow or agent automation using the same cleanup as the dashboard. Workflows archive the automations registry parent and keep execution history. Agents delete the agent row, archive the registry parent, and best-effort-delete agent storage. Identifiers match GET.
+CLI: `eigenpal api <METHOD> <path>`
 
-**Example**
+## client.automations
 
-```ts
-// Workflows archive the automations parent and keep run history.
-// Agents remove the agent implementation/history and best-effort-clean storage.
-await client.automations.delete('workflows.extract-invoice');
-```
+### `client.automations.list({ ...options })`
 
-**Path parameters**
+The automations of the project and their state against live.
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+CLI: `eigenpal automations list` · Route: `GET /v1/automations`
 
-**Response**
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-```ts
-// DeleteAutomationResponse
-```
+Project: from the client (`project` option to override).
 
-### `client.automations.sync`
+| Option   | Required | Description                                            |
+| -------- | -------- | ------------------------------------------------------ |
+| `search` |          | Substring match against the name, title or description |
+| `kind`   |          | Only workflows or only agents.                         |
+| `limit`  |          | Maximum number of automations to return.               |
+| `cursor` |          | The `nextCursor` of the page before.                   |
 
-**`POST /v1/automations/:id/sync`**
+### `client.automations.get(automation, { ...options })`
 
-Sync automation from latest Git release
+An automation: inputs, output schema, variables, dataset and a ready run command.
 
-Reconciles automation registry metadata and trigger projections from the latest Git source release. This operation is idempotent for unchanged source state: repeated calls against the same latest release leave the same automation registry state and may repeat the same warnings. Requires a Bearer API token for the organization and a user-backed API key. It does not publish source; it reads the already-published latest release manifest. Versioned targets are rejected with 400, missing organization/source/release/manifest state returns 404, invalid manifests return 400, and provider or persistence failures return 5xx.
+CLI: `eigenpal automations get <automation>[@live]` · Route: `GET /v1/automations/{id}`
 
-**Path parameters**
+## client.datasets.reviews
 
-| Name | Type     | Description                                                                                                                                      |
-| ---- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id` | `string` | Automation target to sync, such as agents.invoice-agent or workflows.extract. Do not include a version; sync always uses the latest Git release. |
+### `client.datasets.reviews.create(automation, { ...options })`
 
-**Response**
+Ask a person to check the ground truth of dataset examples in Studio. The request covers the whole dataset shape; --focus marks only uncertain fields.
 
-```ts
-// Record<string, unknown>
-```
+CLI: `eigenpal datasets reviews create <automation>` · Route: `POST /v1/automations/{id}/dataset-review-requests`
 
-### `client.automations.triggers`
+| Option          | Required | Description                                                                                             |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `title`         | yes      |                                                                                                         |
+| `instructions`  |          | Note shown to the reviewer for the whole request.                                                       |
+| `focusFields`   |          | Expected-output paths to highlight. Other fields stay normal unless listed in ignoredFields.            |
+| `ignoredFields` |          | Expected-output paths reviewers can skip. Shown muted as not required. Prefixes apply to nested leaves. |
+| `itemNotes`     |          | Optional per-example and per-field notes seeded as commented events at create time.                     |
+| `exampleNames`  | yes      |                                                                                                         |
+| `status`        |          |                                                                                                         |
 
-**`GET /v1/automations/:id/triggers`**
+### `client.datasets.reviews.list({ ...options })`
 
-Get automation triggers
+List dataset review requests, newest first.
 
-Read trigger state for a workflow or agent automation. Trigger mutation is not public v1.
+CLI: `eigenpal datasets reviews list` · Route: `GET /v1/dataset-review-requests`
 
-**Path parameters**
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+Project: from the client (`project` option to override).
 
-**Response**
+| Option   | Required | Description                            |
+| -------- | -------- | -------------------------------------- |
+| `status` |          | Only reviews in one of these statuses. |
+| `limit`  |          |                                        |
+| `cursor` |          | The `nextCursor` of the page before.   |
 
-```ts
-// AutomationTriggersResponse
-```
+### `client.datasets.reviews.get(review, { ...options })`
 
-### `client.automations.versions`
+A dataset review: progress, decisions, notes and the corrections commit.
 
-**`GET /v1/automations/:id/versions`**
+CLI: `eigenpal datasets reviews get <review>` · Route: `GET /v1/automations/{id}/dataset-review-requests/{reviewId}` · Hand-written
 
-List automation versions
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
 
-List versions for a workflow or agent automation. YAML workflow lists include tagged releases plus the current untagged snapshot when HEAD is untagged (for example after restore), so the current version is always present. Agent lists remain Git release tags.
+### `client.datasets.reviews.comment(review, example, { ...options })`
 
-**Path parameters**
+Add a comment to an example of a dataset review, or to one field. A comment never changes an expected value.
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+CLI: `eigenpal datasets reviews comment <review> <example>` · Route: `PATCH /v1/automations/{id}/dataset-review-requests/{reviewId}/items/{itemId}` · Hand-written
 
-**Response**
+### `client.datasets.reviews.close(review, { ...options })`
 
-```ts
-// ListAutomationVersionsResponse
-```
+Close a dataset review request; open decisions stay as they are.
 
-### `client.automations.createVersion`
+CLI: `eigenpal datasets reviews close <review>` · Route: `PATCH /v1/automations/{id}/dataset-review-requests/{reviewId}` · Hand-written
 
-**`POST /v1/automations/:id/versions`**
+## client.emailServers
 
-Create a workflow version
+### `client.emailServers.list({ ...options })`
 
-Create a tagged YAML workflow candidate from validated YAML or by copying an existing snapshot (`historyId`). Provide exactly one of `yaml` or `historyId`. Copy creates a new tagged row and leaves the source tag unchanged; it does not retag the original. Defaults to making the new version current. Set `activate: false` to keep it off live traffic until promote. That path requires an existing current workflow version and returns 400 if HEAD is empty. Agent automations are Git-backed and return 400. Requires a Bearer API key or a dashboard session.
+The email servers automations can read from and send through.
 
-**Example**
+CLI: `eigenpal email-servers list` · Route: `GET /v1/email-servers`
 
-```ts
-await client.automations.createVersion('workflows.extract-invoice', {
-  yaml: 'name: extract-invoice\n...',
-  version: '1.2.0',
-  activate: false, // requires an existing current version
-});
-// Copy without retagging the source snapshot:
-await client.automations.createVersion('workflows.extract-invoice', {
-  historyId: 'wfh_old',
-  version: '1.3.0',
-  activate: false,
-});
-```
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-**Path parameters**
+| Option   | Required | Description                                        |
+| -------- | -------- | -------------------------------------------------- |
+| `limit`  |          | Maximum number of email servers to return (1–100). |
+| `cursor` |          | The `nextCursor` of the page before.               |
 
-| Name | Type     | Description                                                             |
-| ---- | -------- | ----------------------------------------------------------------------- |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
+### `client.emailServers.get(server, { ...options })`
 
-**Request body**
+An email server and its settings, without secrets.
 
-```ts
-// CreateAutomationVersionRequest
-```
+CLI: `eigenpal email-servers get <server>` · Route: `GET /v1/email-servers/{id}`
 
-**Response**
+### `client.emailServers.set(name, { ...options })`
 
-```ts
-// AutomationVersion
-```
+Create or replace an email server from one JSON document.
 
-### `client.automations.promoteVersion`
+CLI: `eigenpal email-servers set <name>` · Route: `POST /v1/email-servers` · Hand-written
 
-**`POST /v1/automations/:id/versions/:versionId/promote`**
+### `client.emailServers.test(server, { ...options })`
 
-Promote a workflow version
+Send a test message through an email server to check that it works.
 
-Make an existing tagged YAML workflow candidate current without creating another history row. Only tagged version rows can be promoted; untagged snapshots (including restore HEAD) and missing ids return 404. Agent automations return 400. Requires a Bearer API key or a dashboard session.
+CLI: `eigenpal email-servers test <server>` · Route: `POST /v1/email-servers/{id}/test`
 
-**Example**
+| Option | Required | Description |
+| ------ | -------- | ----------- |
+| `to`   | yes      |             |
 
-```ts
-await client.automations.promoteVersion('workflows.extract-invoice', 'wfh_candidate');
-// Untagged restore snapshots and unknown ids return 404.
-```
+### `client.emailServers.delete(server, { ...options })`
 
-**Path parameters**
+Delete an email server.
 
-| Name        | Type     | Description                                                                                                                       |
-| ----------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `id`        | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug                                                           |
-| `versionId` | `string` | Tagged version id from GET /automations/{id}/versions. Untagged snapshots (for example after restore) and unknown ids return 404. |
+CLI: `eigenpal email-servers delete <server>` · Route: `DELETE /v1/email-servers/{id}`
 
-**Response**
+## client.experiments
 
-```ts
-// AutomationVersion
-```
+### `client.experiments.list(automation, { ...options })`
 
-### `client.automations.restoreVersion`
+List experiments (runs of a dataset), newest first.
 
-**`POST /v1/automations/:id/versions/:versionId/restore`**
+CLI: `eigenpal experiments list` · Route: `GET /v1/automations/{id}/experiments`
 
-Restore a workflow version
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-Restore a YAML workflow automation by copying a previous snapshot into a new untagged current version. The source tag is left unchanged; the new HEAD appears in subsequent version lists as the untagged current row and cannot be promoted until you create a tagged copy. The JSON body may be `{}`; `message` is optional and defaults to a timestamped restore note. Agent automations return 400. Requires a Bearer API key or a dashboard session.
+| Option          | Required | Description                                                                                                                               |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit`         |          | Maximum number of experiment batches to return.                                                                                           |
+| `createdAfter`  |          | Filter to experiment batches created at or after this date or relative date.                                                              |
+| `createdBefore` |          | Filter to experiment batches created at or before this date or relative date.                                                             |
+| `tag`           |          | Only experiments whose runs carry this tag (workflow experiments).                                                                        |
+| `includeMerged` |          | true also lists the pull request check evals that stopped because the request merged. Default false: the release scores the same content. |
+| `cursor`        |          | The `nextCursor` of the page before.                                                                                                      |
 
-**Example**
+### `client.experiments.get(experiment, { ...options })`
 
-```ts
-await client.automations.restoreVersion('workflows.extract-invoice', 'wfh_old');
-await client.automations.restoreVersion('workflows.extract-invoice', 'wfh_old', {
-  message: 'Roll back after failed candidate',
-});
-// Restore creates a new untagged current snapshot. Send {} when no message is needed.
-```
+An experiment: passed and failed examples by field and evaluator.
 
-**Path parameters**
+CLI: `eigenpal experiments get <experiment>` · Route: `GET /v1/automations/{id}/experiments/{experimentId}` · Hand-written
 
-| Name        | Type     | Description                                                             |
-| ----------- | -------- | ----------------------------------------------------------------------- |
-| `id`        | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug |
-| `versionId` | `string` | Version id from GET /automations/{id}/versions (a workflow history id). |
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
 
-**Request body**
+### `client.experiments.cancel(experiment, { ...options })`
 
-```ts
-// RestoreAutomationVersionRequest
-```
+Cancel a running experiment.
 
-**Response**
+CLI: `eigenpal experiments cancel <experiment>` · Route: `POST /v1/automations/{id}/experiments/{experimentId}/cancel` · Hand-written
 
-```ts
-// AutomationVersion
-```
+## client.files
 
-## Evaluation
-
-### `client.automations.datasetReviewRequests.list`
-
-**`GET /v1/automations/:id/dataset-review-requests`**
-
-List dataset review requests
-
-List dataset review requests for one automation, including per-request progress.
-
-**Path parameters**
-
-| Name | Type     | Description                                                              |
-| ---- | -------- | ------------------------------------------------------------------------ |
-| `id` | `string` | Automation id or typed alias, such as `workflows.slug` or `agents.slug`. |
-
-**Query parameters**
-
-| Name     | Type     | Description                                                      |
-| -------- | -------- | ---------------------------------------------------------------- |
-| `status` | `string` | (optional)Optional comma-separated review statuses to filter by. |
-| `limit`  | `number` | (optional)                                                       |
-| `offset` | `number` | (optional)                                                       |
-
-**Response**
-
-```ts
-// DatasetReviewRequestList
-```
-
-### `client.automations.datasetReviewRequests.create`
-
-**`POST /v1/automations/:id/dataset-review-requests`**
-
-Create dataset review request
-
-Snapshot selected dataset examples into a review request. Include instructions, focusFields to highlight, and ignoredFields for paths reviewers can skip. Optional itemNotes become commented events on those examples.
-
-**Path parameters**
-
-| Name | Type     | Description                                                              |
-| ---- | -------- | ------------------------------------------------------------------------ |
-| `id` | `string` | Automation id or typed alias, such as `workflows.slug` or `agents.slug`. |
-
-**Request body**
-
-```ts
-// CreateDatasetReviewRequest
-```
-
-**Response**
-
-```ts
-// DatasetReviewDetail
-```
-
-### `client.automations.datasetReviewRequests.get`
-
-**`GET /v1/automations/:id/dataset-review-requests/:reviewId`**
-
-Get dataset review request
-
-Fetch one dataset review request with snapshotted items, progress, focus fields, ignored fields, and events.
-
-**Path parameters**
-
-| Name       | Type     | Description                   |
-| ---------- | -------- | ----------------------------- |
-| `id`       | `string` | Automation id or typed alias. |
-| `reviewId` | `string` | Dataset review request id.    |
-
-**Response**
-
-```ts
-// DatasetReviewDetail
-```
-
-### `client.automations.datasetReviewRequests.update`
-
-**`PATCH /v1/automations/:id/dataset-review-requests/:reviewId`**
-
-Update dataset review request
-
-Update review metadata or lifecycle status. Set status to `closed` when review is finished; a closed review accepts only a bare reopen back to `open`. Dataset reconciliation stays manual.
-
-**Path parameters**
-
-| Name       | Type     | Description                   |
-| ---------- | -------- | ----------------------------- |
-| `id`       | `string` | Automation id or typed alias. |
-| `reviewId` | `string` | Dataset review request id.    |
-
-**Request body**
-
-```ts
-// UpdateDatasetReviewRequest
-```
-
-**Response**
-
-```ts
-// DatasetReviewDetail
-```
-
-### `client.automations.datasetReviewRequests.events`
-
-**`GET /v1/automations/:id/dataset-review-requests/:reviewId/events`**
-
-List dataset review events
-
-List audit events for one dataset review request.
-
-**Path parameters**
-
-| Name       | Type     | Description                   |
-| ---------- | -------- | ----------------------------- |
-| `id`       | `string` | Automation id or typed alias. |
-| `reviewId` | `string` | Dataset review request id.    |
-
-**Response**
-
-```ts
-// DatasetReviewEventList
-```
-
-### `client.automations.datasetReviewRequests.listItems`
-
-**`GET /v1/automations/:id/dataset-review-requests/:reviewId/items`**
-
-List dataset review items
-
-List items for one dataset review request, optionally filtered by item status.
-
-**Path parameters**
-
-| Name       | Type     | Description                   |
-| ---------- | -------- | ----------------------------- |
-| `id`       | `string` | Automation id or typed alias. |
-| `reviewId` | `string` | Dataset review request id.    |
-
-**Query parameters**
-
-| Name     | Type     | Description                                                    |
-| -------- | -------- | -------------------------------------------------------------- |
-| `status` | `string` | (optional)Optional comma-separated item statuses to filter by. |
-
-**Response**
-
-```ts
-// DatasetReviewItemList
-```
-
-### `client.automations.datasetReviewRequests.updateItem`
-
-**`PATCH /v1/automations/:id/dataset-review-requests/:reviewId/items/:itemId`**
-
-Update dataset review item
-
-Approve, edit, remove, reopen, comment, or record a field-decision or file-decision on one review item while the parent request is draft, open, or paused. Pass `expectedUpdatedAt` from the item the client last observed. Pass `fieldPath` with `action: comment` or `action: field-decision`, `filePath` with `action: file-decision`. `action: edit-file` is multipart-only: send `file` bytes with `filePath` (correct an existing expected file) or `newPath` (upload a brand-new expected file) plus `expectedUpdatedAt`.
-
-**Path parameters**
-
-| Name       | Type     | Description                   |
-| ---------- | -------- | ----------------------------- |
-| `id`       | `string` | Automation id or typed alias. |
-| `reviewId` | `string` | Dataset review request id.    |
-| `itemId`   | `string` | Dataset review item id.       |
-
-**Request body**
-
-```ts
-// UpdateDatasetReviewItem
-```
-
-**Response**
-
-```ts
-// DatasetReviewItemResponse
-```
-
-### `client.automations.datasetReviewRequests.getItemFile`
-
-**`GET /v1/automations/:id/dataset-review-requests/:reviewId/items/:itemId/files/:path`**
-
-Download dataset review item file
-
-Download one input file (default) or expected-output file (`?kind=expected`) belonging to a review item. Authorized by `dataset_review:read` and scoped to files referenced in the item snapshot, so reviewers without workflow read can still preview documents. Expected files resolve to reviewer-corrected bytes when the item has a file overlay.
-
-**Path parameters**
-
-| Name       | Type     | Description                                                                                                                        |
-| ---------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | `string` | Automation id or typed alias.                                                                                                      |
-| `reviewId` | `string` | Dataset review request id.                                                                                                         |
-| `itemId`   | `string` | Dataset review item id.                                                                                                            |
-| `path`     | `string` | Slash-delimited path under the example input folder (default) or expected folder (?kind=expected) referenced by the item snapshot. |
-
-**Query parameters**
-
-| Name   | Type                    | Description                                                                                                                                    |
-| ------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind` | `"input" \| "expected"` | (optional)Which file tree to serve. `expected` resolves to reviewer-corrected bytes when the item has a file overlay, else the snapshot bytes. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-### `client.automations.dataset.export`
-
-**`GET /v1/automations/:id/dataset/export`**
-
-Export automation dataset
-
-Download the automation dataset as a ZIP archive. The archive uses the examples/<name>/input and examples/<name>/expected folder convention, so it can be re-imported into another automation or environment. Cloud deployments may redirect large archives to a short-lived storage URL.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Query parameters**
-
-| Name         | Type     | Description                                                                                        |
-| ------------ | -------- | -------------------------------------------------------------------------------------------------- |
-| `exampleIds` | `string` | (optional)Optional comma-separated dataset example ids to export. Omit to export the full dataset. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-### `client.automations.dataset.import`
-
-**`POST /v1/automations/:id/dataset/import`**
-
-Import automation dataset
-
-Import a dataset ZIP archive using the examples/<name>/input and examples/<name>/expected folder convention. Use `mode=append` for additive imports or `mode=replace` to replace the dataset.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Response**
-
-```ts
-// DatasetImportResponse
-```
-
-### `client.automations.evaluators.get`
-
-**`GET /v1/automations/:id/evaluators`**
-
-Get evaluators
-
-Fetch workflow evaluator YAML or agent evaluator metadata compiled from the requested sourceRef (latest release by default). Agent evaluations are defined in agent.ts and captured with each run. Automated scores are separate from human review verdicts.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Query parameters**
-
-| Name        | Type     | Description |
-| ----------- | -------- | ----------- |
-| `sourceRef` | `string` | (optional)  |
-
-**Response**
-
-```ts
-// EvaluatorConfigResponse
-```
-
-### `client.automations.evaluators.update`
-
-**`PUT /v1/automations/:id/evaluators`**
-
-Replace evaluators
-
-Replace evaluator YAML for a workflow. Agents reject YAML updates: define evaluators and a pass rule in agent.ts, then release.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Request body**
-
-```ts
-// EvaluatorConfigUpdate
-```
-
-**Response**
-
-```ts
-// EvaluatorConfigResponse
-```
-
-### `client.automations.examples.list`
-
-**`GET /v1/automations/:id/examples`**
-
-List dataset examples
-
-List dataset examples for one automation. Examples contain input, expected output, expected files, metadata, and optional overrides used by evaluation runs. Pass `include=metadata` to return ids, names, metadata, and expected file refs without loading input or expected JSON.
-
-**Path parameters**
-
-| Name | Type     | Description                                                              |
-| ---- | -------- | ------------------------------------------------------------------------ |
-| `id` | `string` | Automation id or typed alias, such as `workflows.slug` or `agents.slug`. |
-
-**Query parameters**
-
-| Name      | Type                   | Description                                                                                                                               |
-| --------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `limit`   | `number`               | (optional)Maximum number of examples to return.                                                                                           |
-| `offset`  | `number`               | (optional)Zero-based offset for paging through examples.                                                                                  |
-| `include` | `"full" \| "metadata"` | (optional)Response payload scope. `metadata` returns ids, names, metadata, and expected file refs without loading input or expected JSON. |
-
-**Response**
-
-```ts
-// DatasetExampleList
-```
-
-### `client.automations.examples.create`
-
-**`POST /v1/automations/:id/examples`**
-
-Create dataset example
-
-Create one dataset example from JSON fields. Use dataset import for archive-based uploads and file-bearing examples.
-
-**Path parameters**
-
-| Name | Type     | Description                                                              |
-| ---- | -------- | ------------------------------------------------------------------------ |
-| `id` | `string` | Automation id or typed alias, such as `workflows.slug` or `agents.slug`. |
-
-**Request body**
-
-```ts
-// DatasetExampleMutation
-```
-
-**Response**
-
-```ts
-// DatasetExample
-```
-
-### `client.automations.examples.get`
-
-**`GET /v1/automations/:id/examples/:exampleId`**
-
-Get dataset example
-
-Fetch one dataset example, including input, expected output, expected files, metadata, and overrides.
-
-**Path parameters**
-
-| Name        | Type     | Description                                                                                                  |
-| ----------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`        | `string` | Automation id or typed alias.                                                                                |
-| `exampleId` | `string` | Dataset example id. Agent examples may use deterministic name-derived ids returned by list/create responses. |
-
-**Response**
-
-```ts
-// DatasetExample
-```
-
-### `client.automations.examples.update`
-
-**`PATCH /v1/automations/:id/examples/:exampleId`**
-
-Update dataset example
-
-Partially update a dataset example. Omitted fields are preserved; pass null for nullable fields to clear them.
-
-**Path parameters**
-
-| Name        | Type     | Description                                                                                                  |
-| ----------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`        | `string` | Automation id or typed alias.                                                                                |
-| `exampleId` | `string` | Dataset example id. Agent examples may use deterministic name-derived ids returned by list/create responses. |
-
-**Request body**
-
-```ts
-// DatasetExampleUpdate
-```
-
-**Response**
-
-```ts
-// DatasetExample
-```
-
-### `client.automations.examples.delete`
-
-**`DELETE /v1/automations/:id/examples/:exampleId`**
-
-Delete dataset example
-
-Delete one dataset example from the automation dataset. This removes the example from future experiments.
-
-**Path parameters**
-
-| Name        | Type     | Description                                                                                                  |
-| ----------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`        | `string` | Automation id or typed alias.                                                                                |
-| `exampleId` | `string` | Dataset example id. Agent examples may use deterministic name-derived ids returned by list/create responses. |
-
-**Response**
-
-```ts
-// DatasetExample
-```
-
-### `client.automations.examples.expectedFiles.list`
-
-**`GET /v1/automations/:id/examples/:exampleId/expected`**
-
-List expected files
-
-List files stored under the expected folder for one automation dataset example.
-
-**Path parameters**
-
-| Name        | Type     | Description                   |
-| ----------- | -------- | ----------------------------- |
-| `id`        | `string` | Automation id or typed alias. |
-| `exampleId` | `string` | Dataset example id.           |
-
-**Response**
-
-```ts
-// DatasetExampleExpectedFileList
-```
-
-### `client.automations.examples.expectedFiles.create`
-
-**`POST /v1/automations/:id/examples/:exampleId/expected`**
-
-Upload expected files
-
-Upload one or more files into the expected folder for an automation dataset example. Use `$file` references such as `expected/result.pdf` from expected JSON to compare file outputs.
-
-**Path parameters**
-
-| Name        | Type     | Description                   |
-| ----------- | -------- | ----------------------------- |
-| `id`        | `string` | Automation id or typed alias. |
-| `exampleId` | `string` | Dataset example id.           |
-
-**Response**
-
-```ts
-// DatasetExampleExpectedFileUploadResponse
-```
-
-### `client.automations.examples.expectedFile.get`
-
-**`GET /v1/automations/:id/examples/:exampleId/expected/:path`**
-
-Download expected dataset file
-
-Download one expected file attached to an automation dataset example.
-
-**Path parameters**
-
-| Name        | Type     | Description                             |
-| ----------- | -------- | --------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.           |
-| `exampleId` | `string` | Dataset example id.                     |
-| `path`      | `string` | Path under the example expected folder. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-### `client.automations.examples.expectedFile.update`
-
-**`PATCH /v1/automations/:id/examples/:exampleId/expected/:path`**
-
-Rename expected file
-
-Rename one expected file attached to an automation dataset example. The parent folder is preserved.
-
-**Path parameters**
-
-| Name        | Type     | Description                             |
-| ----------- | -------- | --------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.           |
-| `exampleId` | `string` | Dataset example id.                     |
-| `path`      | `string` | Path under the example expected folder. |
-
-**Request body**
-
-```ts
-// DatasetExampleExpectedFileRenameRequest
-```
-
-**Response**
-
-```ts
-// DatasetExampleExpectedFileRenameResponse
-```
-
-### `client.automations.examples.expectedFile.delete`
-
-**`DELETE /v1/automations/:id/examples/:exampleId/expected/:path`**
-
-Delete expected file
-
-Delete one file from an automation dataset example expected folder.
-
-**Path parameters**
-
-| Name        | Type     | Description                             |
-| ----------- | -------- | --------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.           |
-| `exampleId` | `string` | Dataset example id.                     |
-| `path`      | `string` | Path under the example expected folder. |
-
-### `client.automations.examples.inputFiles.list`
-
-**`GET /v1/automations/:id/examples/:exampleId/input`**
-
-List input files
-
-List files stored under the input folder for one automation dataset example.
-
-**Path parameters**
-
-| Name        | Type     | Description                   |
-| ----------- | -------- | ----------------------------- |
-| `id`        | `string` | Automation id or typed alias. |
-| `exampleId` | `string` | Dataset example id.           |
-
-**Response**
-
-```ts
-// DatasetExampleInputFileList
-```
-
-### `client.automations.examples.inputFiles.create`
-
-**`POST /v1/automations/:id/examples/:exampleId/input`**
-
-Upload input files
-
-Upload one or more files into the input folder for an automation dataset example. Use `$file` references such as `input/invoice.pdf` from the example input JSON to consume them.
-
-**Path parameters**
-
-| Name        | Type     | Description                   |
-| ----------- | -------- | ----------------------------- |
-| `id`        | `string` | Automation id or typed alias. |
-| `exampleId` | `string` | Dataset example id.           |
-
-**Response**
-
-```ts
-// DatasetExampleInputFileUploadResponse
-```
-
-### `client.automations.examples.inputFile.get`
-
-**`GET /v1/automations/:id/examples/:exampleId/input/:path`**
-
-Download input file
-
-Download one file from an automation dataset example input folder.
-
-**Path parameters**
-
-| Name        | Type     | Description                                          |
-| ----------- | -------- | ---------------------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.                        |
-| `exampleId` | `string` | Dataset example id.                                  |
-| `path`      | `string` | Slash-delimited path under the example input folder. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-### `client.automations.examples.inputFile.update`
-
-**`PATCH /v1/automations/:id/examples/:exampleId/input/:path`**
-
-Rename input file
-
-Rename one input file attached to an automation dataset example. The parent folder is preserved.
-
-**Path parameters**
-
-| Name        | Type     | Description                                          |
-| ----------- | -------- | ---------------------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.                        |
-| `exampleId` | `string` | Dataset example id.                                  |
-| `path`      | `string` | Slash-delimited path under the example input folder. |
-
-**Request body**
-
-```ts
-// DatasetExampleInputFileRenameRequest
-```
-
-**Response**
-
-```ts
-// DatasetExampleInputFileRenameResponse
-```
-
-### `client.automations.examples.inputFile.delete`
-
-**`DELETE /v1/automations/:id/examples/:exampleId/input/:path`**
-
-Delete input file
-
-Delete one file from an automation dataset example input folder.
-
-**Path parameters**
-
-| Name        | Type     | Description                                          |
-| ----------- | -------- | ---------------------------------------------------- |
-| `id`        | `string` | Automation id or typed alias.                        |
-| `exampleId` | `string` | Dataset example id.                                  |
-| `path`      | `string` | Slash-delimited path under the example input folder. |
-
-### `client.automations.examples.run`
-
-**`POST /v1/automations/:id/examples/:exampleId/run`**
-
-Run dataset example
-
-Start an asynchronous run using the input from one dataset example. Poll `GET /api/v1/runs/:id` for completion and use run scores or review endpoints to review the result.
-
-**Path parameters**
-
-| Name        | Type     | Description                   |
-| ----------- | -------- | ----------------------------- |
-| `id`        | `string` | Automation id or typed alias. |
-| `exampleId` | `string` | Dataset example id to run.    |
-
-**Response**
-
-```ts
-// ExampleRunResponse
-```
-
-### `client.automations.experiments.list`
-
-**`GET /v1/automations/:id/experiments`**
-
-List experiments
-
-List experiment batches for one automation. Each experiment runs selected dataset examples and records automated evaluator scores.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Query parameters**
-
-| Name       | Type     | Description                                                                             |
-| ---------- | -------- | --------------------------------------------------------------------------------------- |
-| `limit`    | `number` | (optional)Maximum number of experiment batches to return.                               |
-| `offset`   | `number` | (optional)Zero-based offset for paging through experiment batches.                      |
-| `fromDate` | `string` | (optional)Filter to experiment batches created at or after this date or relative date.  |
-| `toDate`   | `string` | (optional)Filter to experiment batches created at or before this date or relative date. |
-
-**Response**
-
-```ts
-// Record<string, unknown>
-```
-
-### `client.automations.experiments.create`
-
-**`POST /v1/automations/:id/experiments`**
-
-Create experiment
-
-Start an asynchronous experiment batch for one automation. Omit `examples` to run the full dataset, or pass specific example ids to run a subset.
-
-**Path parameters**
-
-| Name | Type     | Description                   |
-| ---- | -------- | ----------------------------- |
-| `id` | `string` | Automation id or typed alias. |
-
-**Request body**
-
-```ts
-// ExperimentCreate
-```
-
-**Response**
-
-```ts
-// ExperimentCreateResponse
-```
-
-### `client.automations.experiments.get`
-
-**`GET /v1/automations/:id/experiments/:experimentId`**
-
-Get experiment
-
-Fetch one experiment batch with its run summaries and evaluator results grouped by run id.
-
-**Path parameters**
-
-| Name           | Type     | Description                   |
-| -------------- | -------- | ----------------------------- |
-| `id`           | `string` | Automation id or typed alias. |
-| `experimentId` | `string` | Experiment batch id.          |
-
-**Response**
-
-```ts
-// ExperimentDetail
-```
-
-### `client.automations.experiments.cancel`
-
-**`POST /v1/automations/:id/experiments/:experimentId/cancel`**
-
-Cancel experiment
-
-Request cancellation for an experiment batch. Already-completed runs remain recorded; queued or running work is cancelled when possible.
-
-**Path parameters**
-
-| Name           | Type     | Description                   |
-| -------------- | -------- | ----------------------------- |
-| `id`           | `string` | Automation id or typed alias. |
-| `experimentId` | `string` | Experiment batch id.          |
-
-**Response**
-
-```ts
-// ExperimentDetail
-```
-
-### `client.automations.experiments.export`
-
-**`GET /v1/automations/:id/experiments/:experimentId/export`**
-
-Export experiment eval results
-
-Download eval result rows for a single experiment batch as CSV or JSON.
-
-**Path parameters**
-
-| Name           | Type     | Description |
-| -------------- | -------- | ----------- |
-| `id`           | `string` |             |
-| `experimentId` | `string` |             |
-
-**Query parameters**
-
-| Name           | Type                              | Description |
-| -------------- | --------------------------------- | ----------- |
-| `format`       | `"csv" \| "json"`                 |             |
-| `includeTrace` | `"0" \| "1" \| "true" \| "false"` | (optional)  |
-
-**Response**
-
-```ts
-// string
-```
-
-### `client.automations.experiments.exportAll`
-
-**`GET /v1/automations/:id/experiments/export`**
-
-Export all experiment eval results
-
-Download every eval result row for an automation as CSV or JSON.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` |             |
-
-**Query parameters**
-
-| Name     | Type              | Description |
-| -------- | ----------------- | ----------- |
-| `format` | `"csv" \| "json"` |             |
-
-**Response**
-
-```ts
-// string
-```
-
-### `client.automations.experiments.createStream`
-
-**`POST /v1/automations/:id/experiments/stream`**
-
-Create automation experiment with NDJSON progress
-
-Starts a batch eval experiment for workflow or agent automations and streams per-run completion events as NDJSON.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` |             |
-
-**Request body**
-
-```ts
-// ExperimentCreate
-```
-
-**Response**
-
-```ts
-// string
-```
-
-### `client.datasetReviewRequests.list`
-
-**`GET /v1/dataset-review-requests`**
-
-List dataset review requests across the tenant
-
-Tenant-wide inbox of dataset review requests with progress and automation display names. Gated by `dataset_review:read` (reviewers allowed; does not require `workflow:read`).
-
-**Query parameters**
-
-| Name     | Type     | Description                                                      |
-| -------- | -------- | ---------------------------------------------------------------- |
-| `status` | `string` | (optional)Optional comma-separated review statuses to filter by. |
-| `limit`  | `number` | (optional)                                                       |
-| `offset` | `number` | (optional)                                                       |
-
-**Response**
-
-```ts
-// DatasetReviewInboxList
-```
-
-### `client.experiments.resolve`
-
-**`GET /v1/experiments/:experimentId`**
-
-Resolve experiment by id
-
-Returns the owning automation for an experiment batch id. Used when callers only know the experiment id.
-
-**Path parameters**
-
-| Name           | Type     | Description |
-| -------------- | -------- | ----------- |
-| `experimentId` | `string` |             |
-
-**Response**
-
-```ts
-// ExperimentRef
-```
-
-### `client.runs.scores.list`
-
-**`GET /v1/runs/:id/scores`**
-
-List run evaluator scores
-
-List automated evaluator results for one run. Use `score` for evaluator output and run reviews for human verdicts.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Response**
-
-```ts
-// RunScoresResponse
-```
-
-## Reviews
-
-### `client.automations.reviews.health`
-
-**`GET /v1/automations/:id/reviews/health`**
-
-Get automation review health
-
-Aggregates reviewed correctness, review coverage, bucketed counts, and rolling-window confidence for one automation. Prefer this endpoint for single-automation monitoring dashboards.
-
-**Path parameters**
-
-| Name | Type     | Description                                                              |
-| ---- | -------- | ------------------------------------------------------------------------ |
-| `id` | `string` | Workflow id, agent id, or typed alias like workflows.slug / agents.slug. |
-
-**Query parameters**
-
-| Name                | Type                         | Description                                                                             |
-| ------------------- | ---------------------------- | --------------------------------------------------------------------------------------- |
-| `type`              | `string`                     | (optional)Comma-separated: workflow,agent.                                              |
-| `status`            | `string`                     | (optional)Comma-separated execution statuses.                                           |
-| `trigger`           | `string`                     | (optional)Comma-separated trigger types.                                                |
-| `triggeredBy`       | `string`                     | (optional)Comma-separated user ids, or **system** for system-triggered runs.            |
-| `sourceRef`         | `string`                     | (optional)                                                                              |
-| `batchId`           | `string`                     | (optional)                                                                              |
-| `exampleId`         | `string`                     | (optional)                                                                              |
-| `exampleIdContains` | `string`                     | (optional)                                                                              |
-| `from`              | `string`                     | (optional)Start of the run-created time range. Defaults to now-30d.                     |
-| `to`                | `string`                     | (optional)End of the run-created time range.                                            |
-| `completedAfter`    | `string`                     | (optional)                                                                              |
-| `completedBefore`   | `string`                     | (optional)                                                                              |
-| `experiments`       | `string`                     | (optional)Set to false to exclude experiment batch runs.                                |
-| `bucket`            | `"day" \| "week" \| "month"` | (optional)Calendar bucket size for the bar chart series. Defaults to day.               |
-| `rollingWindow`     | `number`                     | (optional)Number of reviewed runs per rolling correctness point. Defaults to 100.       |
-| `minRollingReviews` | `number`                     | (optional)Minimum reviewed runs required before emitting rolling points. Defaults to 1. |
-
-**Response**
-
-```ts
-// RunReviewHealthResponse
-```
-
-### `client.runs.promote`
-
-**`POST /v1/runs/:id/promote`**
-
-Promote run to example
-
-Turn a reviewed run into a dataset example. The new example uses the run input and any corrected output/files stored through the review endpoints.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Request body**
-
-```ts
-// PromoteRunRequest
-```
-
-**Response**
-
-```ts
-// PromoteRunResponse
-```
-
-### `client.runs.reviews.get`
-
-**`GET /v1/runs/:id/reviews`**
-
-Get run review
-
-Returns review metadata and corrections for a run. Corrected files are listed at GET /runs/{id}/reviews/expected; embed review + expected artifacts with GET /runs/{id}?expand=execution.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Response**
-
-```ts
-// RunReviewDetail
-```
-
-### `client.runs.reviews.update`
-
-**`PUT /v1/runs/:id/reviews`**
-
-Update run review
-
-Create or replace review metadata for a run.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Request body**
-
-```ts
-// RunReviewRequest
-```
-
-**Response**
-
-```ts
-// RunReviewDetail
-```
-
-### `client.runs.reviews.clear`
-
-**`DELETE /v1/runs/:id/reviews`**
-
-Clear run review
-
-Deletes review metadata, corrections, and corrected files for the run.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Response**
-
-```ts
-// RunReviewDetail
-```
-
-### `client.runs.reviews.listExpected`
-
-**`GET /v1/runs/:id/reviews/expected`**
-
-List corrected files
-
-Returns corrected artifact files attached to the run review. Review metadata and corrected JSON output live at GET /runs/{id}/reviews.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Response**
-
-```ts
-// RunReviewExpectedArtifacts
-```
-
-### `client.runs.reviews.copyOutputToExpected / uploadExpected`
-
-**`POST /v1/runs/:id/reviews/expected`**
-
-Add corrected file
-
-Attach one corrected file to a run review. Send multipart/form-data with `file` and optional `name` to upload a local file, or JSON with `outputFileName` and optional `expectedName` to copy an existing run output file.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Request body**
-
-```ts
-// RunReviewExpectedFileCopyRequest
-```
-
-**Response**
-
-```ts
-// RunReviewExpectedFileMutationResponse
-```
-
-### `client.runs.reviews.downloadExpected`
-
-**`GET /v1/runs/:id/reviews/expected/:filename`**
-
-Download corrected artifact file
-
-Downloads one corrected artifact file attached to the run review. Use the `filename` returned by the corrected-output collection endpoint.
-
-**Path parameters**
-
-| Name       | Type     | Description                                                                                             |
-| ---------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `id`       | `string` | Run id.                                                                                                 |
-| `filename` | `string` | Corrected artifact file name or slash-delimited path, as returned by `GET /runs/{id}/reviews/expected`. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-### `client.runs.reviews.renameExpected`
-
-**`PATCH /v1/runs/:id/reviews/expected/:filename`**
-
-Rename corrected artifact file
-
-Renames one corrected artifact file attached to the run review.
-
-**Path parameters**
-
-| Name       | Type     | Description                                                                                             |
-| ---------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `id`       | `string` | Run id.                                                                                                 |
-| `filename` | `string` | Corrected artifact file name or slash-delimited path, as returned by `GET /runs/{id}/reviews/expected`. |
-
-**Request body**
-
-```ts
-// RunReviewExpectedFileUpdateRequest
-```
-
-**Response**
-
-```ts
-// RunReviewExpectedFileUpdateResponse
-```
-
-### `client.runs.reviews.deleteExpected`
-
-**`DELETE /v1/runs/:id/reviews/expected/:filename`**
-
-Delete corrected artifact file
-
-Deletes one corrected artifact file attached to the run review.
-
-**Path parameters**
-
-| Name       | Type     | Description                                                                                             |
-| ---------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `id`       | `string` | Run id.                                                                                                 |
-| `filename` | `string` | Corrected artifact file name or slash-delimited path, as returned by `GET /runs/{id}/reviews/expected`. |
-
-## Email servers
-
-### `client.emailServers.list`
-
-**`GET /v1/email-servers`**
-
-List email servers
-
-List outbound email servers for the current workspace. Secrets are never returned; each server includes configuration flags instead of credentials.
-
-**Example**
-
-```ts
-const page = await client.emailServers.list({ limit: 20, offset: 0 });
-console.log(page.total, page.data[0]?.transport);
-```
-
-**Query parameters**
-
-| Name     | Type     | Description                                                   |
-| -------- | -------- | ------------------------------------------------------------- |
-| `limit`  | `number` | (optional)Maximum number of email servers to return (1–100).  |
-| `offset` | `number` | (optional)Zero-based offset for paging through email servers. |
-
-**Response**
-
-```ts
-// ListEmailServersResponse
-```
-
-### `client.emailServers.create`
-
-**`POST /v1/email-servers`**
-
-Create email server
-
-Create an outbound email server. Secrets are encrypted at rest and never returned. Names must be unique among live servers in the workspace.
-
-**Example**
-
-```ts
-const server = await client.emailServers.create({
-  name: 'Alerts',
-  transport: 'resend',
-  apiKey: process.env.RESEND_API_KEY!,
-  fromEmail: 'alerts@example.com',
-  fromName: 'EigenPal',
-});
-// Secrets are never returned — look for configuration flags instead.
-console.log(server.id, server.apiKeyConfigured);
-```
-
-**Request body**
-
-```ts
-// CreateEmailServerRequest
-```
-
-**Response**
-
-```ts
-// EmailServer
-```
-
-### `client.emailServers.get`
-
-**`GET /v1/email-servers/:id`**
-
-Get email server
-
-Inspect a stored outbound email server. Cross-tenant and deleted ids are indistinguishable from missing. Secrets are never returned.
-
-**Path parameters**
-
-| Name | Type     | Description                |
-| ---- | -------- | -------------------------- |
-| `id` | `string` | Email server id (`ems_…`). |
-
-**Response**
-
-```ts
-// EmailServer
-```
-
-### `client.emailServers.update`
-
-**`PATCH /v1/email-servers/:id`**
-
-Update email server
-
-Rename, enable/disable, or replace transport configuration. Omitted secrets are retained only when the existing transport is compatible and, for SMTP, the host and username are unchanged. Changing transport or SMTP destination requires a complete valid target; a new password or explicit auth clearing is required when host or username changes.
-
-**Path parameters**
-
-| Name | Type     | Description                |
-| ---- | -------- | -------------------------- |
-| `id` | `string` | Email server id (`ems_…`). |
-
-**Request body**
-
-```ts
-// UpdateEmailServerRequest
-```
-
-**Response**
-
-```ts
-// EmailServer
-```
-
-### `client.emailServers.delete`
-
-**`DELETE /v1/email-servers/:id`**
-
-Delete email server
-
-Soft-delete an outbound email server. Deleted ids are indistinguishable from missing.
-
-**Path parameters**
-
-| Name | Type     | Description                |
-| ---- | -------- | -------------------------- |
-| `id` | `string` | Email server id (`ems_…`). |
-
-**Response**
-
-```ts
-// DeleteEmailServerResponse
-```
-
-### `client.emailServers.test`
-
-**`POST /v1/email-servers/:id/test`**
-
-Test email server
-
-Send a concise connectivity email through the selected stored server. Disabled servers conflict. Provider failures are returned as a generic outcome and never include credentials or the test recipient.
-
-**Example**
-
-```ts
-const result = await client.emailServers.test('ems_…', { to: 'ops@example.com' });
-if (result.ok) console.log(result.messageId);
-```
-
-**Path parameters**
-
-| Name | Type     | Description                |
-| ---- | -------- | -------------------------- |
-| `id` | `string` | Email server id (`ems_…`). |
-
-**Request body**
-
-```ts
-// TestEmailServerRequest
-```
-
-**Response**
-
-```ts
-// TestEmailServerResponse
-```
-
-## Files
-
-### `client.files.upload`
-
-**`POST /v1/files`**
-
-Upload file
-
-Upload a reusable file that can later be referenced by run inputs or dataset examples.
-
-**Response**
-
-```ts
-// File
-```
-
-### `client.files.get`
-
-**`GET /v1/files/:id`**
-
-Get file metadata
-
-Get metadata for a reusable uploaded file.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | File id     |
-
-**Response**
-
-```ts
-// File
-```
-
-### `client.files.delete`
-
-**`DELETE /v1/files/:id`**
-
-Delete file
-
-Delete a reusable uploaded file. Past runs that referenced it stay readable until those runs are deleted.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | File id     |
-
-**Response**
-
-```ts
-// DeleteFileResponse
-```
-
-### `client.files.download`
-
-**`GET /v1/files/:id/content`**
-
-Download file content
-
-Download bytes for a reusable uploaded file. Direct-enabled deployments redirect responses above their configured body limit to a short-lived signed storage URL; multipart-only/on-prem deployments stream through the API.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | File id     |
-
-### `client.files.createUpload`
-
-**`POST /v1/files/uploads`**
+### `client.files.upload(file, { ...options })`
 
 Prepare file upload
 
-Negotiate HTTP multipart for small bodies, a short-lived signed PUT under the single-object ceiling, storage-direct multipart (presigned-multipart) for larger files when storage supports MPU, or app-server http-chunked PUTs when direct uploads are disabled. The response transport is authoritative; clients must not guess from file size alone.
+A backend uploads a file once and passes `$fileId` to many runs; the CLI does this inside `run`.
 
-**Request body**
+Route: `POST /v1/files/uploads` · Hand-written
 
-```ts
-// CreateFileUploadSessionRequest
-```
+### `client.files.get(file, { ...options })`
 
-**Response**
+Get file metadata
 
-```ts
-// PresignedFileUploadSession | PresignedMultipartFileUploadSession | HttpChunkedFileUploadSession | MultipartFileUploadFallback
-```
+Reads an uploaded file record (size, type, expiry).
 
-### `client.files.getUpload`
+Route: `GET /v1/files/{id}`
 
-**`GET /v1/files/uploads/:uploadId`**
+### `client.files.download(file, { ...options })`
 
-Get file upload session
+Download file content
 
-Return session status for resume. Multipart sessions include authoritative uploaded parts from storage, not client-reported ETags.
+Reads the bytes of an uploaded file.
 
-**Path parameters**
+Route: `GET /v1/files/{id}/content`
 
-| Name       | Type     | Description |
-| ---------- | -------- | ----------- |
-| `uploadId` | `string` |             |
+### `client.files.delete(file, { ...options })`
 
-**Response**
+Delete file
 
-```ts
-// FileUploadSession
-```
+Removes an uploaded file before it expires.
 
-### `client.files.abortUpload`
+Route: `DELETE /v1/files/{id}`
 
-**`DELETE /v1/files/uploads/:uploadId`**
+## client.models
 
-Abort file upload
+### `client.models.list({ ...options })`
 
-Abort a pending storage-direct or http-chunked upload. Multipart sessions call AbortMultipartUpload; pending PUT objects and staged chunks are deleted. Completed canonical files are never deleted.
+The models this server offers, with their capabilities.
 
-**Path parameters**
+CLI: `eigenpal models list` · Route: `GET /v1/models`
 
-| Name       | Type     | Description |
-| ---------- | -------- | ----------- |
-| `uploadId` | `string` |             |
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-**Response**
+| Option       | Required | Description                                                                   |
+| ------------ | -------- | ----------------------------------------------------------------------------- |
+| `capability` |          | Return only models that support this capability (`text`, `vision`, or `ocr`). |
 
-```ts
-// AbortFileUploadResponse
-```
+## client.projects
 
-### `client.files.upload`
+### `client.projects.create({ ...options })`
 
-**`PUT /v1/files/uploads/:uploadId/chunks/:chunkIndex`**
+Create a project from a GitHub or GitLab repository (in a clone, link the clone too).
 
-Upload one file chunk
+CLI: `eigenpal projects create [name]` · Route: `POST /v1/projects`
 
-Accept one raw body for an http-chunked session. Each chunk must match the negotiated size; chunks are accepted in order. Idempotent overwrite of the current index is allowed.
+| Option         | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `slug`         | yes      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `connectionId` |          | The Git provider connection to import through. Absent: the organization's connection that reaches the repository.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `repo`         |          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `dir`          |          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `branch`       |          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `fromBranch`   |          | A branch that holds the project when the production branch does not yet, for a production branch that takes changes only through a pull or merge request (a protected main). EigenPal opens one from it into the production branch and merges it right away when the branch rules let its GitHub App or GitLab connection (the merge is the project's first commit); a rule that leaves merging to a person answers 409 approval_required with the request. `eigenpal projects create` sends it when a push to the production branch is refused. |
+| `provider`     |          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-**Path parameters**
+### `client.projects.list({ ...options })`
 
-| Name         | Type     | Description |
-| ------------ | -------- | ----------- |
-| `uploadId`   | `string` |             |
-| `chunkIndex` | `string` |             |
+The projects you can open.
 
-**Response**
+CLI: `eigenpal projects list` · Route: `GET /v1/projects`
 
-```ts
-// AcceptHttpChunkedUploadChunkResponse
-```
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-### `client.files.completeUpload`
+| Option     | Required | Description                  |
+| ---------- | -------- | ---------------------------- |
+| `archived` |          | true: archived projects too. |
 
-**`POST /v1/files/uploads/:uploadId/complete`**
+## client.releases
 
-Complete file upload
+### `client.releases.list({ ...options })`
 
-Verify a storage-direct pending object or assemble an http-chunked session into a reusable file. Safe to retry.
+The releases of the project, newest first, with where each is live.
 
-**Path parameters**
+CLI: `eigenpal releases list` · Route: `GET /v1/projects/{id}/releases`
 
-| Name       | Type     | Description |
-| ---------- | -------- | ----------- |
-| `uploadId` | `string` |             |
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-**Response**
+Project: from the client (`project` option to override).
 
-```ts
-// File
-```
+### `client.releases.get(version, { ...options })`
 
-### `client.files.listUploadParts`
+A release: the commit, build, notes, automations, eval scores and where it is live.
 
-**`GET /v1/files/uploads/:uploadId/parts`**
+CLI: `eigenpal releases get <version>` · Route: `GET /v1/projects/{id}/releases/{version}`
 
-List uploaded multipart parts
+Project: from the client (`project` option to override).
 
-List authoritative uploaded parts from storage for resume. Do not trust client-only ETags.
+### `client.releases.withdraw(version, { ...options })`
 
-**Path parameters**
+Withdraw a release so it is no longer promoted; what is live stays live.
 
-| Name       | Type     | Description |
-| ---------- | -------- | ----------- |
-| `uploadId` | `string` |             |
+CLI: `eigenpal releases withdraw <version>` · Route: `POST /v1/projects/{id}/releases/{version}/withdraw`
 
-**Response**
+Project: from the client (`project` option to override).
 
-```ts
-// ListFileUploadPartsResponse
-```
+### `client.releases.restore(version, { ...options })`
 
-### `client.files.presignUploadPart`
+Restore a withdrawn release.
 
-**`POST /v1/files/uploads/:uploadId/parts`**
+CLI: `eigenpal releases restore <version>` · Route: `POST /v1/projects/{id}/releases/{version}/restore`
 
-Presign one multipart upload part
+Project: from the client (`project` option to override).
 
-Mint a short-lived signed UploadPart URL for one validated part. Part URLs are not issued at session create.
+## client.reviews
 
-**Path parameters**
+### `client.reviews.list({ ...options })`
 
-| Name       | Type     | Description |
-| ---------- | -------- | ----------- |
-| `uploadId` | `string` |             |
+Review tasks waiting for a person, oldest first, or decided ones by status, newest first.
 
-**Request body**
+CLI: `eigenpal reviews list` · Route: `GET /v1/reviews`
 
-```ts
-// PresignFileUploadPartRequest
-```
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-**Response**
+Project: from the client (`project` option to override).
 
-```ts
-// PresignFileUploadPartResponse
-```
+| Option          | Required | Description                                                                                                                                                                                                |
+| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `automationId`  |          |                                                                                                                                                                                                            |
+| `status`        |          | Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. |
+| `waitingBefore` |          |                                                                                                                                                                                                            |
+| `limit`         |          |                                                                                                                                                                                                            |
+| `cursor`        |          | The `nextCursor` of the page before.                                                                                                                                                                       |
 
-## Folders
+### `client.reviews.get(task, { ...options })`
 
-### `client.folders.list`
+A review task: what it asks, its fields and its files.
 
-**`GET /v1/folders`**
+CLI: `eigenpal reviews get <task>` · Route: `GET /v1/reviews/{taskId}`
 
-List folders
+Project: from the client (`project` option to override).
 
-List folders in one tree. `type` is required (`workflow` or `template`). Pass `tree=true` for the full nested tree with counts; otherwise list direct children of `parentId` (`null` for root). Deleting a folder later unfiles contained workflows or templates and does not delete them.
+### `client.reviews.set(task, path, value, { ...options })`
 
-**Example**
+Set one field of a review task. Does not approve it.
 
-```ts
-const folders = await client.folders.list({ type: 'workflow', tree: 'true' });
-```
+CLI: `eigenpal reviews set <task> <path> <value|@file|->` · Route: `PUT /v1/reviews/{taskId}/fields`
 
-**Query parameters**
+| Option            | Required | Description |
+| ----------------- | -------- | ----------- |
+| `expectedVersion` | yes      |             |
+| `idempotencyKey`  | yes      |             |
+| `confirmed`       |          |             |
 
-| Name       | Type                | Description                                                                                                                                                              |
-| ---------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `type`     | `FolderType`        | Folder tree to list. Required; there is no default.                                                                                                                      |
-| `parentId` | `string`            | (optional)Limit to direct children of this folder. Pass `null` for root folders only. Ignored when `tree=true`.                                                          |
-| `tree`     | `"true" \| "false"` | (optional)When `true`, return the full tree for `type` with child counts (and workflow previews for workflow trees). Any value other than `true` or `false` is rejected. |
+### `client.reviews.approve(task, { ...options })`
 
-**Response**
+Approve a review task so its run continues. A human gate: only when you were asked to.
 
-```ts
-// ListFoldersResponse
-```
+CLI: `eigenpal reviews approve <task>` · Route: `POST /v1/reviews/{taskId}/approve`
 
-### `client.folders.create`
+| Option            | Required | Description |
+| ----------------- | -------- | ----------- |
+| `expectedVersion` | yes      |             |
 
-**`POST /v1/folders`**
+### `client.reviews.reject(task, { ...options })`
 
-Create folder
+Reject a review task; its run ends as failed.
 
-Create a folder in the workflow or template tree. `type` is required. Missing parents 404; a same-named sibling at that location returns 409. Nested agent directories in Git are source organization only and are not folders.
+CLI: `eigenpal reviews reject <task>` · Route: `POST /v1/reviews/{taskId}/reject`
 
-**Example**
+| Option            | Required | Description |
+| ----------------- | -------- | ----------- |
+| `expectedVersion` | yes      |             |
+| `idempotencyKey`  | yes      |             |
+| `reason`          | yes      |             |
 
-```ts
-const folder = await client.folders.create({
-  name: 'invoices',
-  type: 'workflow',
-  parentId: 'fldr_…',
-});
-```
+### `client.reviews.download(task, file, { ...options })`
 
-**Request body**
+Download a file of a review task.
 
-```ts
-// CreateFolderRequest
-```
+CLI: `eigenpal reviews download <task> <file>` · Route: `GET /v1/reviews/{taskId}/files/{fileId}/content`
 
-**Response**
+## client.routes
 
-```ts
-// Folder
-```
+### `client.routes.list({ ...options })`
 
-### `client.folders.get`
+Promotion routes: where projects live in each environment.
 
-**`GET /v1/folders/:id`**
+CLI: `eigenpal routes list` · Route: `GET /v1/promotion/routes`
 
-Get folder
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-Get one workflow or template folder by id.
+### `client.routes.get(route, { ...options })`
 
-**Path parameters**
+A route: the repository, branch and folder of each environment.
 
-| Name | Type     | Description           |
-| ---- | -------- | --------------------- |
-| `id` | `string` | Folder id (`fldr_…`). |
+CLI: `eigenpal routes get <route>` · Route: `GET /v1/promotion/routes/{name}`
 
-**Response**
+### `client.routes.set(name, { ...options })`
 
-```ts
-// Folder
-```
+Create or replace a route from one JSON document.
 
-### `client.folders.update`
+CLI: `eigenpal routes set <name>` · Route: `PUT /v1/promotion/routes/{name}`
 
-**`PATCH /v1/folders/:id`**
+| Option         | Required | Description                                                                                                                      |
+| -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `dryRun`       |          | true: validate and return what would change; nothing is written.                                                                 |
+| `environments` | yes      | For each environment, in order from the first: name, credential, repository, branch, bot, and optionally folder and acceptsFrom. |
 
-Update folder
+### `client.routes.delete(route, { ...options })`
 
-Rename or reparent a folder. Moving a folder onto itself, into a descendant, or into the other tree is rejected. A same-named sibling at the destination returns 409.
+Delete a route added in the app.
 
-**Path parameters**
+CLI: `eigenpal routes delete <route>` · Route: `DELETE /v1/promotion/routes/{name}`
 
-| Name | Type     | Description           |
-| ---- | -------- | --------------------- |
-| `id` | `string` | Folder id (`fldr_…`). |
+| Option   | Required | Description                                                      |
+| -------- | -------- | ---------------------------------------------------------------- |
+| `dryRun` |          | true: validate and return what would change; nothing is written. |
 
-**Request body**
+## client.runs
 
-```ts
-// UpdateFolderRequest
-```
+### `client.runs.list({ ...options })`
 
-**Response**
+List runs, newest first by when each was created.
 
-```ts
-// Folder
-```
+CLI: `eigenpal runs list` · Route: `GET /v1/runs`
 
-### `client.folders.delete`
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-**`DELETE /v1/folders/:id`**
+Project: from the client (`project` option to override).
 
-Delete folder
+| Option                | Required | Description                                                                                                                                                                                                                                                                                  |
+| --------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tag`                 |          | Only runs carrying any of these tags (exact, case-sensitive). Repeat the key per tag.                                                                                                                                                                                                        |
+| `kind`                |          | Only workflow runs or only agent runs.                                                                                                                                                                                                                                                       |
+| `automation`          |          | Only runs of these automations, by name. With `project`, only that project's.                                                                                                                                                                                                                |
+| `state`               |          | Only runs that stand in one of these states.                                                                                                                                                                                                                                                 |
+| `trigger`             |          | Only runs started by one of these triggers.                                                                                                                                                                                                                                                  |
+| `triggeredBy`         |          | Only runs these users started (user ids), or `__system__` for runs no user started.                                                                                                                                                                                                          |
+| `batchId`             |          |                                                                                                                                                                                                                                                                                              |
+| `exampleId`           |          |                                                                                                                                                                                                                                                                                              |
+| `exampleIdContains`   |          |                                                                                                                                                                                                                                                                                              |
+| `hasExample`          |          | Only runs linked to a dataset example (eval and example runs).                                                                                                                                                                                                                               |
+| `createdAfter`        |          |                                                                                                                                                                                                                                                                                              |
+| `createdBefore`       |          |                                                                                                                                                                                                                                                                                              |
+| `completedAfter`      |          |                                                                                                                                                                                                                                                                                              |
+| `completedBefore`     |          |                                                                                                                                                                                                                                                                                              |
+| `limit`               |          |                                                                                                                                                                                                                                                                                              |
+| `ids`                 |          | Only these runs (at most 100).                                                                                                                                                                                                                                                               |
+| `experiments`         |          | false leaves out the runs of experiments. Default true.                                                                                                                                                                                                                                      |
+| `includeMerged`       |          | true also lists the runs of pull request check evals that stopped because the request merged (a release merged it before its check finished). Default false: the release scores the same content on the live build. Asking for the `cancelled` state, one `batchId` or `ids` lists them too. |
+| `parent`              |          | `none`: only runs nothing else started (no agent or sub-workflow runs a workflow step started). Run ids (comma separated, at most 100): only the runs those runs started.                                                                                                                    |
+| `reviewStatus`        |          |                                                                                                                                                                                                                                                                                              |
+| `reviewVerdict`       |          | `nit`: reviewed without a verdict.                                                                                                                                                                                                                                                           |
+| `hasReview`           |          |                                                                                                                                                                                                                                                                                              |
+| `noReview`            |          |                                                                                                                                                                                                                                                                                              |
+| `hasCorrections`      |          |                                                                                                                                                                                                                                                                                              |
+| `reviewNoteContains`  |          |                                                                                                                                                                                                                                                                                              |
+| `reviewCreatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
+| `reviewCreatedBefore` |          |                                                                                                                                                                                                                                                                                              |
+| `reviewUpdatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
+| `reviewUpdatedBefore` |          |                                                                                                                                                                                                                                                                                              |
+| `reviewClosedAfter`   |          |                                                                                                                                                                                                                                                                                              |
+| `reviewClosedBefore`  |          |                                                                                                                                                                                                                                                                                              |
+| `sinceLastClosed`     |          | Only runs since the newest closed review.                                                                                                                                                                                                                                                    |
+| `sampleRate`          |          | Keep runs whose `sampleRank` is below this threshold (0–1). Pages may return fewer than `limit` rows when filtered.                                                                                                                                                                          |
+| `cursor`              |          | The `nextCursor` of the page before.                                                                                                                                                                                                                                                         |
 
-Delete a folder and cascade-delete child folders. Workflows and templates in the tree are unfiled, not deleted.
+### `client.runs.get(run, { ...options })`
 
-**Path parameters**
+A run: its status, output, error and a step summary.
 
-| Name | Type     | Description           |
-| ---- | -------- | --------------------- |
-| `id` | `string` | Folder id (`fldr_…`). |
+CLI: `eigenpal runs get <run>` · Route: `GET /v1/runs/{id}`
 
-**Response**
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
 
-```ts
-// DeleteFolderResponse
-```
+| Option   | Required | Description                                                                                 |
+| -------- | -------- | ------------------------------------------------------------------------------------------- |
+| `expand` |          | More sections of the run. Ended runs always include top-level output, artifacts, and error. |
 
-## Human reviews
+### `client.runs.logs(run, { ...options })`
 
-### `client.humanReviews.list`
+Print the log of a run, as text (or JSON lines with --out).
 
-**`GET /v1/human-reviews`**
+CLI: `eigenpal runs logs <run>` · Route: `GET /v1/runs/{id}/events` · Hand-written
 
-List pending human review tasks
+### `client.runs.download(run, { ...options })`
 
-Cursor-paginated queue of pending human-review tasks for the tenant, oldest first.
+Download the output files of a run (all of them without paths), or an input file by its input/ path.
 
-**Query parameters**
+CLI: `eigenpal runs download <run> [path]...` · Route: `GET /v1/runs/{id}/artifacts` · Hand-written
 
-| Name            | Type     | Description |
-| --------------- | -------- | ----------- |
-| `automationId`  | `string` | (optional)  |
-| `waitingBefore` | `string` | (optional)  |
-| `cursor`        | `string` | (optional)  |
-| `limit`         | `number` | (optional)  |
+### `client.runs.cancel(run, { ...options })`
 
-**Response**
+Cancel a queued, running or waiting run.
 
-```ts
-// HumanReviewListResponse
-```
+CLI: `eigenpal runs cancel <run>` · Route: `POST /v1/runs/{id}/cancel`
 
-### `client.humanReviews.get`
+### `client.runs.rerun(run, { ...options })`
 
-**`GET /v1/human-reviews/:taskId`**
+Run the same input again, on what is live or another version.
 
-Get human review task
+CLI: `eigenpal runs rerun <run>[@<version|range|live|original>]` · Route: `POST /v1/runs/{id}/rerun`
 
-Fetch one authorized human-review task with draft data, derived non-file input, files, and decisions.
+Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-**Path parameters**
+| Option    | Required | Description                                                                                                                                                                                                                                                                            |
+| --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version` |          | Version for the new run: `live` (default), `original` (the source run's version), a release (`1.2.3`; a withdrawn release still resolves by its exact number), a range of releases (`^1`, `1.2.x`, `~1.2.3`; the highest release that is not withdrawn), or a 40-character commit sha. |
 
-| Name     | Type     | Description          |
-| -------- | -------- | -------------------- |
-| `taskId` | `string` | Human review task id |
+## client.variables
 
-**Response**
+### `client.variables.list({ ...options })`
 
-```ts
-// HumanReviewTaskResponse
-```
+The organization's variables and each project's own. Secret values are never shown.
 
-### `client.humanReviews.approve`
+CLI: `eigenpal variables list` · Route: `GET /v1/variables`
 
-**`POST /v1/human-reviews/:taskId/approve`**
+Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-Approve human review task
+Project: from the client (`project` option to override).
 
-Approve a complete review task and resume the paused run. Requires every required field to be confirmed.
+| Option  | Required | Description                                                     |
+| ------- | -------- | --------------------------------------------------------------- |
+| `scope` |          | Only organization-wide or only project variables (default all). |
 
-**Path parameters**
+### `client.variables.set(name, { ...options })`
 
-| Name     | Type     | Description          |
-| -------- | -------- | -------------------- |
-| `taskId` | `string` | Human review task id |
+Create or replace a variable. A secret value comes from @file or - (stdin), never from the command line, and is never printed.
 
-**Request body**
+CLI: `eigenpal variables set <NAME> [value|@file|-]` · Route: `PUT /v1/variables/{name}`
 
-```ts
-// Record<string, unknown>
-```
+Project: from the client (`project` option to override).
 
-**Response**
+| Option              | Required | Description                                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `value`             |          | The value. For a secret it is stored encrypted and never returned. Send it in the body, never in a URL. Required to create a variable; a replace without it keeps the value (to change only the description or availableToDrafts).                                                                                                           |
+| `secret`            |          | Store it as a secret. Default false for a new variable; kept on a replace.                                                                                                                                                                                                                                                                   |
+| `type`              |          | Default string for a new variable; kept on a replace. Secrets are strings.                                                                                                                                                                                                                                                                   |
+| `description`       |          |                                                                                                                                                                                                                                                                                                                                              |
+| `availableToDrafts` |          | For a secret: let drafts and previews (eigenpal run, eigenpal dev, a branch or pull request preview) read it. Default false; a replace keeps it for a secret, and a plain variable made secret starts at false unless it is given. Without it only released runs read the secret. Ignored for a plain variable, which always reaches drafts. |
 
-```ts
-// HumanReviewApproveResponse
-```
+### `client.variables.delete(name, { ...options })`
 
-### `client.humanReviews.confirmField`
+Delete a variable.
 
-**`PUT /v1/human-reviews/:taskId/fields`**
+CLI: `eigenpal variables delete <NAME>` · Route: `DELETE /v1/variables/{name}`
 
-Confirm or edit a review field
-
-Confirm or edit a scalar field using optimistic concurrency and a durable idempotency key.
-
-**Path parameters**
-
-| Name     | Type     | Description          |
-| -------- | -------- | -------------------- |
-| `taskId` | `string` | Human review task id |
-
-**Request body**
-
-```ts
-// Record<string, unknown>
-```
-
-**Response**
-
-```ts
-// HumanReviewFieldResponse
-```
-
-### `client.humanReviews.downloadFile`
-
-**`GET /v1/human-reviews/:taskId/files/:fileId/content`**
-
-Download human review task file
-
-Download one file attached to a human-review task after strict tenant, task, and run ownership checks. Large cloud deployments may redirect to a short-lived signed storage URL.
-
-**Path parameters**
-
-| Name     | Type     | Description                       |
-| -------- | -------- | --------------------------------- |
-| `taskId` | `string` | Human review task id              |
-| `fileId` | `string` | File id listed on the review task |
-
-### `client.humanReviews.reject`
-
-**`POST /v1/human-reviews/:taskId/reject`**
-
-Reject human review task
-
-Reject a review task and fail the paused run with the supplied reason.
-
-**Path parameters**
-
-| Name     | Type     | Description          |
-| -------- | -------- | -------------------- |
-| `taskId` | `string` | Human review task id |
-
-**Request body**
-
-```ts
-// Record<string, unknown>
-```
-
-**Response**
-
-```ts
-// HumanReviewRejectResponse
-```
-
-## Models
-
-### `client.models.list`
-
-**`GET /v1/models`**
-
-List configured models
-
-List text, vision, and OCR models configured for this tenant's environment from the workspace model catalog. This is a cheap read-only inventory: it does not call providers. `health` is `configured` or `unconfigured` from local credentials, never a live probe. Secrets and provider endpoints are never returned.
-
-**Query parameters**
-
-| Name         | Type                          | Description                                                                             |
-| ------------ | ----------------------------- | --------------------------------------------------------------------------------------- |
-| `capability` | `"text" \| "vision" \| "ocr"` | (optional)Return only models that support this capability (`text`, `vision`, or `ocr`). |
-
-**Response**
-
-```ts
-// ListModelsResponse
-```
-
-### `client.models.parserReadiness`
-
-**`GET /v1/parsing/readiness`**
-
-Inspect document parsing configuration
-
-Read deployment-approved OCR/vision defaults and configuration readiness for ai.parse-v2. Does not probe live providers or worker native binaries. Run document smoke tests to verify live readiness.
-
-**Response**
-
-```ts
-// ParsingReadiness
-```
-
-## Runs
-
-### `client.runs.list`
-
-**`GET /v1/runs`**
-
-List runs
-
-List workflow and agent runs with cursor pagination.
-
-**Query parameters**
-
-| Name                  | Type     | Description                                                                                                                   |
-| --------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `tag`                 | `string` | (optional)Exact, case-sensitive execution tag                                                                                 |
-| `type`                | `string` | (optional)                                                                                                                    |
-| `source`              | `string` | (optional)                                                                                                                    |
-| `status`              | `string` | (optional)                                                                                                                    |
-| `trigger`             | `string` | (optional)                                                                                                                    |
-| `triggeredBy`         | `string` | (optional)                                                                                                                    |
-| `sourceRef`           | `string` | (optional)                                                                                                                    |
-| `batchId`             | `string` | (optional)                                                                                                                    |
-| `exampleId`           | `string` | (optional)                                                                                                                    |
-| `exampleIdContains`   | `string` | (optional)                                                                                                                    |
-| `hasExample`          | `"true"` | (optional)Only runs linked to a dataset example (eval and example runs).                                                      |
-| `from`                | `string` | (optional)                                                                                                                    |
-| `to`                  | `string` | (optional)                                                                                                                    |
-| `createdAfter`        | `string` | (optional)                                                                                                                    |
-| `createdBefore`       | `string` | (optional)                                                                                                                    |
-| `completedAfter`      | `string` | (optional)                                                                                                                    |
-| `completedBefore`     | `string` | (optional)                                                                                                                    |
-| `cursor`              | `string` | (optional)                                                                                                                    |
-| `offset`              | `number` | (optional)                                                                                                                    |
-| `limit`               | `number` | (optional)                                                                                                                    |
-| `ids`                 | `string` | (optional)                                                                                                                    |
-| `experiments`         | `string` | (optional)                                                                                                                    |
-| `sort`                | `string` | (optional)                                                                                                                    |
-| `order`               | `string` | (optional)                                                                                                                    |
-| `reviewStatus`        | `string` | (optional)                                                                                                                    |
-| `reviewVerdict`       | `string` | (optional)                                                                                                                    |
-| `hasReview`           | `string` | (optional)                                                                                                                    |
-| `noReview`            | `string` | (optional)                                                                                                                    |
-| `hasCorrections`      | `string` | (optional)                                                                                                                    |
-| `reviewNoteContains`  | `string` | (optional)                                                                                                                    |
-| `reviewCreatedAfter`  | `string` | (optional)                                                                                                                    |
-| `reviewCreatedBefore` | `string` | (optional)                                                                                                                    |
-| `reviewUpdatedAfter`  | `string` | (optional)                                                                                                                    |
-| `reviewUpdatedBefore` | `string` | (optional)                                                                                                                    |
-| `reviewClosedAfter`   | `string` | (optional)                                                                                                                    |
-| `reviewClosedBefore`  | `string` | (optional)                                                                                                                    |
-| `sinceLastClosed`     | `string` | (optional)                                                                                                                    |
-| `sampleRate`          | `string` | (optional)Keep runs whose `sampleRank` is below this threshold (0–1). Pages may return fewer than `limit` rows when filtered. |
-
-**Response**
-
-```ts
-// RunsListResponse
-```
-
-### `client.run`
-
-**`POST /v1/runs`**
-
-Start a run
-
-Start a run. Send JSON or multipart/form-data.
-
-How to read a run: the envelope is at the root. The automation business result is in `output` (per-automation, not this generic schema). HTTP 200 can report a failed run. Inspect `execution.status` and the structured `error` (`code`, `message`, `retryable`, and optional business `statusCode` and `step`). Status is `execution.status` (`execution.retry.nextRun.status` is a later retry). `input`, `usage`, and `debug` appear only with `?expand=`. `eval` is present only on eval-scoped runs.
-
-**Query parameters**
-
-| Name                  | Type     | Description                                                                                                                                                                                                                                                                                                              |
-| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `version`             | `string` | (optional)Version to run. Defaults to `latest` (the current version). Workflows: an exact tag (`1.2.3`), a range (`1`, `1.2`, `1.x`, `^1.2.3`, `~1.2.3`; the highest released tag that matches, never a candidate), or a version id (`wfv_...`, `wfh_...`). Agents: a git ref (`main`, `1.2.3`, `1.x`, or a commit SHA). |
-| `wait_for_completion` | `number` | (optional)Seconds to wait before returning (max 600). Omit for async.                                                                                                                                                                                                                                                    |
-
-**Request body**
-
-```ts
-// RunStartBody
-```
-
-**Response**
-
-```ts
-// Run
-```
-
-### `client.runs.get`
-
-**`GET /v1/runs/:id`**
-
-Get a run
-
-Fetch one run by id. By default this returns core metadata plus terminal output/error fields. Pass `?expand=input,usage,execution,debug` to include detailed sub-objects; `expand=execution` is also where embedded review and expected artifacts appear.
-
-How to read a run: the envelope is at the root. The automation business result is in `output` (per-automation, not this generic schema). HTTP 200 can report a failed run. Inspect `execution.status` and the structured `error` (`code`, `message`, `retryable`, and optional business `statusCode` and `step`). Status is `execution.status` (`execution.retry.nextRun.status` is a later retry). `input`, `usage`, and `debug` appear only with `?expand=`. `eval` is present only on eval-scoped runs.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id      |
-
-**Query parameters**
-
-| Name     | Type     | Description                                                                                                                           |
-| -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `expand` | `string` | (optional)Optional sections: `input`, `usage`, `execution`, `debug`. Terminal runs always include top-level output, files, and error. |
-
-**Response**
-
-```ts
-// Run
-```
-
-### `client.runs.artifacts.list`
-
-**`GET /v1/runs/:id/artifacts`**
-
-List run artifacts
-
-Returns a JSON list of downloadable artifact paths for a run. Pass `zip=1` to switch the response to a ZIP download containing output files.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id      |
-
-**Query parameters**
-
-| Name     | Type       | Description                                                                                                                                                                                                                                                                                                                                                        |
-| -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `zip`    | `"1"`      | (optional)When `1`, download output files as a ZIP instead of listing paths. Does not include trace, scores, or input; use `GET /runs/{id}/scores` and `GET /runs/{id}/trace` for those. Cloud deployments reject archives whose uncompressed inputs exceed 32 MiB (`413 artifacts_zip_too_large`); download files individually or pass a smaller `files=` subset. |
-| `bundle` | `"review"` | (optional)With `zip=1`, use `review` to download a ZIP with `output/` and `expected/` folders (corrected review artifacts).                                                                                                                                                                                                                                        |
-| `token`  | `string`   | (optional)Signed email download token (zip only; no Bearer required).                                                                                                                                                                                                                                                                                              |
-
-**Response**
-
-```ts
-// RunArtifactsResponse
-```
-
-### `client.runs.artifacts.download`
-
-**`GET /v1/runs/:id/artifacts/:path`**
-
-Download run artifact
-
-Download one artifact by path. Cloud deployments may redirect to a short-lived storage URL for large files.
-
-**Path parameters**
-
-| Name   | Type     | Description |
-| ------ | -------- | ----------- |
-| `id`   | `string` |             |
-| `path` | `string` |             |
-
-### `client.runs.cancel`
-
-**`POST /v1/runs/:id/cancel`**
-
-Cancel run
-
-Cancel a queued run or request cancellation of an in-flight run.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` |             |
-
-**Response**
-
-```ts
-// RunCancelResponse
-```
-
-### `client.runs.events`
-
-**`GET /v1/runs/:id/events`**
-
-List run events
-
-List a stable chronological lifecycle timeline for a run.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id      |
-
-**Response**
-
-```ts
-// RunEventsResponse
-```
-
-### `client.rerun`
-
-**`POST /v1/runs/:id/rerun`**
-
-Retry run
-
-Start a new run using the source run input. By default the retry uses the latest automation version; pass `version=original` to pin the same source version as the original run.
-
-**Path parameters**
-
-| Name | Type     | Description             |
-| ---- | -------- | ----------------------- |
-| `id` | `string` | Source run id to retry. |
-
-**Query parameters**
-
-| Name                  | Type     | Description                                                                                                                                                                                                                                        |
-| --------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`             | `string` | (optional)Version for the new run: `latest` (default), `original` (the source run's version), an exact workflow tag (`1.2.3`), a range (`^1`, `1.2.x`, `~1.2.3`; highest released tag that matches), or a version id. Agent reruns take a git ref. |
-| `wait_for_completion` | `number` | (optional)Seconds to wait before returning (max 600). Omit for async.                                                                                                                                                                              |
-
-**Response**
-
-```ts
-// Run
-```
-
-### `client.runs.steps`
-
-**`GET /v1/runs/:id/steps`**
-
-List run steps
-
-List slim workflow step rows for a run (no input/output payloads) plus the total count. Fetch a single step for full payloads.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id      |
-
-**Response**
-
-```ts
-// RunStepsResponse
-```
-
-### `client.runs.getStep`
-
-**`GET /v1/runs/:id/steps/:stepExecutionId`**
-
-Get a run step
-
-Return the full single step execution (including input/output) for on-demand inspection. The step must belong to this run or a child invoke-workflow run.
-
-**Path parameters**
-
-| Name              | Type     | Description       |
-| ----------------- | -------- | ----------------- |
-| `id`              | `string` | Run id            |
-| `stepExecutionId` | `string` | Step execution id |
-
-**Response**
-
-```ts
-// RunStepDetailResponse
-```
-
-### `client.runs.trace.get`
-
-**`GET /v1/runs/:id/trace`**
-
-Get run trace
-
-Return low-level execution trace events for debugging one run. Workflow runs expose observability phases or step records; agent runs expose parsed trace.jsonl events. The shape is intentionally extensible, but common fields are documented.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id.     |
-
-**Response**
-
-```ts
-// RunTraceResponse
-```
-
-### `client.runs.usage`
-
-**`GET /v1/runs/:id/usage`**
-
-Get run usage
-
-Get token, credit, duration, and execution usage for a run.
-
-**Path parameters**
-
-| Name | Type     | Description |
-| ---- | -------- | ----------- |
-| `id` | `string` | Run id      |
-
-**Response**
-
-```ts
-// RunUsageResponse
-```
-
-## Templates
-
-### `client.templates.list`
-
-**`GET /v1/templates`**
-
-List templates
-
-List tenant-scoped DOCX and XLSX template resources.
-
-**Query parameters**
-
-| Name     | Type     | Description |
-| -------- | -------- | ----------- |
-| `limit`  | `number` | (optional)  |
-| `offset` | `number` | (optional)  |
-
-**Response**
-
-```ts
-// ListTemplatesResponse
-```
-
-### `client.templates.create`
-
-**`POST /v1/templates`**
-
-Upload template
-
-Create a stable `tmpl_…` resource and its first immutable content revision from a reusable `fileId`. Public SDK helpers `create(file)` and `createFromFileId(fileId)` upload through the Files API when needed, then send this JSON body. Generated clients send `{ fileId }` JSON only. The HTTP route still accepts a multipart `file` for CLI/internal use; that path is not generated into the public SDKs.
-
-**Example**
-
-```ts
-await client.templates.create(file, { name: 'Contract' });
-await client.templates.createFromFileId('file_abcdefghijklmnopqrstu', { name: 'Contract' });
-```
-
-**Request body**
-
-```ts
-// TemplateFileReferenceRequest
-```
-
-**Response**
-
-```ts
-// CreatedTemplate
-```
-
-### `client.templates.get`
-
-**`GET /v1/templates/:id`**
-
-Inspect template
-
-Get template metadata, checksum, discovered tokens, grammar capabilities, and current immutable revision. Storage keys are never exposed.
-
-**Path parameters**
-
-| Name | Type     | Description                    |
-| ---- | -------- | ------------------------------ |
-| `id` | `string` | Logical template id (tmpl\_…). |
-
-**Response**
-
-```ts
-// Template
-```
-
-### `client.templates.replace`
-
-**`PUT /v1/templates/:id`**
-
-Create template revision
-
-Append an immutable revision and advance the logical template pointer from a reusable `fileId`. Public SDK helpers `replace(file)` and `replaceFromFileId(fileId)` upload through the Files API when needed, then send this JSON body. Generated clients send `{ fileId }` JSON only. The HTTP route still accepts a multipart `file` for CLI/internal use; that path is not generated into the public SDKs.
-
-**Example**
-
-```ts
-await client.templates.replace('tmpl_…', file);
-await client.templates.replaceFromFileId('tmpl_…', 'file_abcdefghijklmnopqrstu');
-```
-
-**Path parameters**
-
-| Name | Type     | Description                    |
-| ---- | -------- | ------------------------------ |
-| `id` | `string` | Logical template id (tmpl\_…). |
-
-**Request body**
-
-```ts
-// TemplateReplaceRequest
-```
-
-**Response**
-
-```ts
-// Template
-```
-
-### `client.templates.delete`
-
-**`DELETE /v1/templates/:id`**
-
-Delete template
-
-Delete the mutable logical template. Immutable revisions are retained so workflows pinned with `templateRevisionId` continue to execute; unpinned workflows can no longer resolve the deleted `tmpl_…` id.
-
-**Path parameters**
-
-| Name | Type     | Description                    |
-| ---- | -------- | ------------------------------ |
-| `id` | `string` | Logical template id (tmpl\_…). |
-
-**Response**
-
-```ts
-// DeleteTemplateResponse
-```
-
-### `client.templates.download`
-
-**`GET /v1/templates/:id/content`**
-
-Download template content
-
-Download current bytes while the logical template exists, or a specific immutable revision using `revisionId`. Pinned revision downloads remain available after logical template deletion. Large objects may 302 to a short-lived signed storage URL.
-
-**Path parameters**
-
-| Name | Type     | Description                    |
-| ---- | -------- | ------------------------------ |
-| `id` | `string` | Logical template id (tmpl\_…). |
-
-**Query parameters**
-
-| Name         | Type     | Description                                                              |
-| ------------ | -------- | ------------------------------------------------------------------------ |
-| `revisionId` | `string` | (optional)Immutable revision id (tmpr\_…). Omit for the current content. |
-
-**Response**
-
-```ts
-// Blob
-```
-
-## Errors
-
-Every non-2xx response throws a typed exception:
-
-| HTTP    | TypeScript                | Python                    |
-| ------- | ------------------------- | ------------------------- |
-| 400     | `EigenpalValidationError` | `EigenpalValidationError` |
-| 401     | `EigenpalAuthError`       | `EigenpalAuthError`       |
-| 403     | `EigenpalForbiddenError`  | `EigenpalForbiddenError`  |
-| 404     | `EigenpalNotFoundError`   | `EigenpalNotFoundError`   |
-| 429     | `EigenpalRateLimitError`  | `EigenpalRateLimitError`  |
-| 5xx     | `EigenpalServerError`     | `EigenpalServerError`     |
-| timeout | `EigenpalTimeoutError`    | `EigenpalTimeoutError`    |
-
-The thrown exception carries `status`, `requestId`, `envelope` (raw `ApiErrorEnvelope`), and (for 429) `retryAfter`.
+Project: from the client (`project` option to override).

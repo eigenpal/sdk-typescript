@@ -327,30 +327,41 @@ async function appendFiles(
   return { scalars, fileCount };
 }
 
+/** What a run start says besides its input: the address of what runs, and the wait. */
+export interface RunStartFields {
+  project?: string;
+  automation: string;
+  /** Omitted: `live`. */
+  version?: string;
+  /** Seconds the server holds the answer for the run to end. */
+  wait?: number;
+}
+
 /**
- * JSON-body counterpart of {@link buildRunMultipart}: canonical envelope
- * `{ target, input, overrides?, metadata? }`.
+ * JSON-body counterpart of {@link buildRunMultipart}:
+ * `{ project?, automation, version?, wait?, input, tags?, overrides?, metadata? }`.
  */
 export function buildRunJsonBody(
-  target: string,
+  start: RunStartFields,
   input: Record<string, unknown> | undefined,
-  overrides?: { steps?: Record<string, Record<string, unknown>> },
-  metadata?: Record<string, unknown>
+  extra: {
+    tags?: string[];
+    overrides?: { steps?: Record<string, Record<string, unknown>> };
+    metadata?: Record<string, unknown>;
+  } = {}
 ): Record<string, unknown> {
-  const body: Record<string, unknown> = {
-    target,
-    input: input ?? {},
-  };
-  if (overrides) body.overrides = overrides;
-  if (metadata) body.metadata = metadata;
+  const body: Record<string, unknown> = { ...start, input: input ?? {} };
+  if (extra.tags) body.tags = extra.tags;
+  if (extra.overrides) body.overrides = extra.overrides;
+  if (extra.metadata) body.metadata = extra.metadata;
+  for (const key of Object.keys(body)) if (body[key] === undefined) delete body[key];
   return body;
 }
 
 /**
- * Build multipart for the canonical `client.run(...)` endpoint
- * (`POST /api/v1/runs`):
+ * Build multipart for `client.run(...)` (`POST /v1/runs`):
  *
- *   - `target` is a required text field.
+ *   - `project`, `automation`, `version` and `wait` are text fields.
  *   - Scalar inputs go in the `input` JSON text field.
  *   - Each top-level file in `input` becomes `files.<fieldName>`.
  *   - Per-step overrides and caller metadata use `overrides` / `metadata` JSON parts.
@@ -359,15 +370,18 @@ export function buildRunJsonBody(
  * values are extracted — files nested inside arrays / objects keep their
  * position in the JSON sidecar (the server has no nested-upload path).
  */
-export async function buildRunMultipart(args: {
-  target: string;
-  tags?: string | string[];
-  input?: Record<string, unknown>;
-  overrides?: { steps?: Record<string, Record<string, unknown>> };
-  metadata?: Record<string, unknown>;
-}): Promise<MultipartParts> {
+export async function buildRunMultipart(
+  args: RunStartFields & {
+    tags?: string | string[];
+    input?: Record<string, unknown>;
+    overrides?: { steps?: Record<string, Record<string, unknown>> };
+    metadata?: Record<string, unknown>;
+  }
+): Promise<MultipartParts> {
   const fd = new FormData();
-  fd.append('target', args.target);
+  for (const key of ['project', 'automation', 'version', 'wait'] as const) {
+    if (args[key] !== undefined) fd.append(key, String(args[key]));
+  }
   if (args.tags !== undefined) fd.append('tags', JSON.stringify(args.tags));
   const { scalars, fileCount } = await appendFiles(fd, args.input);
   fd.append('input', JSON.stringify(scalars));

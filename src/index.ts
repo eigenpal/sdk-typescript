@@ -1,120 +1,45 @@
 /**
- * Official TypeScript SDK for the EigenPal API.
+ * The official TypeScript SDK for the EigenPal API. Every method mirrors a
+ * CLI command and calls the same route (`docs/reference.md`).
  *
- * @example
  * ```ts
- * import { EigenpalClient } from '@eigenpal/sdk';
+ * import { EigenPalClient } from '@eigenpal/sdk';
  *
- * const client = new EigenpalClient({ apiKey: process.env.EIGENPAL_API_KEY! });
- *
- * // Async — enqueue and poll later.
- * const { id } = await client.run('workflows.extract-invoice', { ... });
- *
- * // Sync (server holds the connection up to 60s).
- * const result = await client.run('workflows.extract-invoice', { ... }, { waitForCompletion: 60 });
- *
- * // Inspect or manage runs later.
- * const final = await client.runs.get(id);
+ * const client = new EigenPalClient({ project: 'finance-ops' });
+ * const run = await client.run('invoice-extract', { document: { path: './invoice.pdf' } });
+ * console.log(run.state, run.output);
  * ```
  */
 export {
-  EigenpalClient,
-  isRunFinished,
-  type EigenpalOptions,
-  type RerunOptions,
-  type RunCallOptions,
+  EigenPalClient,
+  type EigenPalOptions,
+  type EvalOptions,
+  type LifecycleOptions,
   type RunInput,
-  type RunStartResponse,
-  type RunTarget,
-} from './client';
-
+  type RunOptions,
+} from './client.js';
 export {
-  EigenpalAuthError,
-  EigenpalConflictError,
-  EigenpalError,
-  EigenpalForbiddenError,
-  EigenpalNotFoundError,
-  EigenpalPayloadTooLargeError,
-  EigenpalRateLimitError,
-  EigenpalServerError,
-  EigenpalTimeoutError,
-  EigenpalValidationError,
-} from './errors';
-
-export { toFile } from './lib/files';
+  EigenPalAuthError,
+  EigenPalConflictError,
+  EigenPalError,
+  EigenPalForbiddenError,
+  EigenPalNotFoundError,
+  EigenPalPayloadTooLargeError,
+  EigenPalRateLimitError,
+  EigenPalServerError,
+  EigenPalTimeoutError,
+  EigenPalValidationError,
+} from './errors.js';
+// The types a caller meets, named one by one (generated: what the methods take and return).
+export type * from './generated/public.gen.js';
+export { toFile } from './lib/files.js';
 export type {
   FileDescriptor,
   FileInput,
   NodeReadableStream,
   PathFileInput,
   StreamFactoryFileInput,
-} from './lib/files';
-export type { ListAutomationsOptions } from './resources/automations';
-export type { ListDatasetReviewRequestsOptions } from './resources/dataset-review-requests';
-export type { ListEmailServersOptions } from './resources/email-servers';
-export type { ListFoldersOptions } from './resources/folders';
-export type { ListRunsOptions, RunExpand, RunExpandSection } from './resources/runs';
-
-// Re-export the canonical generated types so users can type their own
-// callbacks and helpers without reaching into `./generated`.
-export type {
-  ApiErrorEnvelope,
-  ApiErrorIssue,
-  AuthCheckResponse,
-  AutomationDetail,
-  AutomationSummary,
-  AutomationTriggerState,
-  AutomationTriggersResponse,
-  AutomationVersion,
-  CreateAutomationVersionRequest,
-  CreateEmailServerRequest,
-  CreateFolderRequest,
-  DeleteAutomationResponse,
-  DeleteEmailServerResponse,
-  DeleteFolderResponse,
-  EmailServer,
-  ExecutionStatus,
-  File,
-  Folder,
-  FolderType,
-  ListEmailServersResponse,
-  ListFoldersResponse,
-  ListModelsResponse,
-  PublicModel,
-  PublicModelCost,
-  PublicModelLimits,
-  PublicResendEmailServer,
-  PublicSmtpEmailServer,
-  RestoreAutomationVersionRequest,
-  Run,
-  RunAccepted,
-  RunArtifact,
-  RunArtifactsResponse,
-  RunError,
-  RunEvent,
-  RunEventsResponse,
-  RunListItem,
-  RunStartBody,
-  RunStepsResponse,
-  RunUsage,
-  RunUsageResponse,
-  RunsCancelResponse,
-  RunsGetResponse,
-  RunsListResponse,
-  RunsRerunResponse,
-  RunsReviewsClearResponse,
-  RunsReviewsExpectedCreateResponse,
-  RunsReviewsExpectedFileDeleteResponse,
-  RunsReviewsExpectedFileUpdateResponse,
-  RunsReviewsExpectedGetResponse,
-  RunsReviewsGetResponse,
-  RunsReviewsUpdateResponse,
-  RunsTraceGetResponse,
-  Template,
-  TemplateRevision,
-  TestEmailServerRequest,
-  TestEmailServerResponse,
-  UpdateAutomationRequest,
-  UpdateEmailServerRequest,
-  UpdateFolderRequest,
-} from './generated/types.gen';
+} from './lib/files.js';
+export type { Page, PagePromise } from './page.js';
+export type { DatasetsReviews, EmailServers, Experiments, Files, Runs } from './resources.js';
+export type { UploadOptions } from './upload-file.js';

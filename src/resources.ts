@@ -1,0 +1,273 @@
+/**
+ * The custom methods (SDK_GEN_DECISION section 5): the generated classes
+ * declare them, these subclasses fill them. Every request is an operation of
+ * the table (`core.request(opId, ...)`), never a path string.
+ */
+import { DEFAULT_WAIT_TIMEOUT_MS, type Core } from './core.js';
+import { EigenPalError, EigenPalNotFoundError, EigenPalTimeoutError } from './errors.js';
+import {
+  DatasetsReviewsResource as DatasetsReviewsBase,
+  EmailServersResource as EmailServersBase,
+  ExperimentsResource as ExperimentsBase,
+  FilesResource as FilesBase,
+  RunsResource as RunsBase,
+  type ResourceImpls,
+} from './generated/resources.gen.js';
+import type {
+  DatasetReviewDetail,
+  DatasetReviewInboxList,
+  EmailServer,
+  EmailServerCreateBody,
+  EmailServerList,
+  ExperimentDetail,
+  ExperimentRef,
+  Run,
+  RunArtifactsResponse,
+  RunEvent,
+  RunEventsResponse,
+  File as UploadedFile,
+} from './generated/types.gen.js';
+import type { FileInput } from './lib/files.js';
+import { uploadFile, type UploadOptions } from './upload-file.js';
+
+type Signal = { signal?: AbortSignal };
+type Wait = { wait?: boolean; timeoutMs?: number };
+
+/** Poll `read` until `done`, backing off from 2 s to 5 s; out of time raises with the last record. */
+export async function waitUntil<T>(
+  core: Core,
+  read: () => Promise<T>,
+  done: (record: T) => boolean,
+  options: { timeoutMs?: number; signal?: AbortSignal; first?: T } = {}
+): Promise<T> {
+  const deadline = core.now() + (options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
+  let record = options.first ?? (await read());
+  let delay = 2_000;
+  while (!done(record)) {
+    if (core.now() >= deadline) {
+      throw new EigenPalTimeoutError('The wait ran out; the record is in `.record`.', record);
+    }
+    await core.sleep(delay, options.signal);
+    delay = Math.min(5_000, Math.round(delay * 1.5));
+    record = await read();
+  }
+  return record;
+}
+
+const RUN_FINAL = new Set(['succeeded', 'failed', 'cancelled', 'waiting']);
+const EXPERIMENT_FINAL = new Set(['succeeded', 'failed', 'cancelled']);
+const REVIEW_FINAL = new Set(['closed', 'cancelled']);
+export const runSettled = (run: { state?: string }) => RUN_FINAL.has(String(run.state));
+
+export class Runs extends RunsBase {
+  /**
+   * The run's events, oldest first, every page. With `follow`, keeps reading
+   * until the run is final (the CLI's `runs logs --follow`).
+   */
+  async *logs(
+    run: string,
+    options: { cursor?: string; follow?: boolean; pollMs?: number } & Signal = {}
+  ): AsyncGenerator<RunEvent> {
+    let cursor = options.cursor;
+    for (;;) {
+      const page = await this.core.request<RunEventsResponse>('runs.events.list', {
+        path: { id: run },
+        query: { cursor },
+        signal: options.signal,
+      });
+      yield* page.data;
+      cursor = page.nextCursor ?? cursor;
+      if (page.nextCursor && page.data.length > 0) continue;
+      if (!options.follow) return;
+      const current = await this.core.request<Run>('runs.get', {
+        path: { id: run },
+        signal: options.signal,
+      });
+      if (runSettled(current)) {
+        const rest = await this.core.request<RunEventsResponse>('runs.events.list', {
+          path: { id: run },
+          query: { cursor },
+          signal: options.signal,
+        });
+        yield* rest.data;
+        return;
+      }
+      await this.core.sleep(options.pollMs ?? 2_000, options.signal);
+    }
+  }
+
+  /** The files of a run (all, or the given artifact paths), with their bytes. */
+  async download(
+    run: string,
+    options: { paths?: string[] } & Signal = {}
+  ): Promise<Array<{ path: string; content: Blob }>> {
+    const listed = await this.core.request<RunArtifactsResponse>('runs.artifacts.list', {
+      path: { id: run },
+      signal: options.signal,
+    });
+    const wanted = options.paths?.length
+      ? listed.data.filter((a) =>
+          options.paths!.some((p) => a.path === p || a.path.startsWith(`${p}/`))
+        )
+      : listed.data;
+    const out: Array<{ path: string; content: Blob }> = [];
+    for (const artifact of wanted) {
+      const content = await this.core.request<Blob>(
+        'runs.artifacts.get',
+        { path: { id: run, path: artifact.path }, signal: options.signal },
+        { binary: true }
+      );
+      out.push({ path: artifact.path, content });
+    }
+    return out;
+  }
+}
+
+export class Experiments extends ExperimentsBase {
+  async #ref(experiment: string, signal?: AbortSignal): Promise<ExperimentRef> {
+    return this.core.request<ExperimentRef>('experiments.resolve', {
+      path: { experimentId: experiment },
+      signal,
+    });
+  }
+
+  /** An experiment with its runs and scores. With `wait`, polls until it is final. */
+  async get(experiment: string, options: Wait & Signal = {}): Promise<ExperimentDetail> {
+    const { automationId } = await this.#ref(experiment, options.signal);
+    const read = () =>
+      this.core.request<ExperimentDetail>('automations.experiments.get', {
+        path: { id: automationId, experimentId: experiment },
+        signal: options.signal,
+      });
+    if (!options.wait) return read();
+    return waitUntil(this.core, read, (e) => EXPERIMENT_FINAL.has(String(e.state)), options);
+  }
+
+  /** Stop an experiment's runs that have not finished. */
+  async cancel(experiment: string, options: Signal = {}): Promise<unknown> {
+    const { automationId } = await this.#ref(experiment, options.signal);
+    return this.core.request('automations.experiments.cancel', {
+      path: { id: automationId, experimentId: experiment },
+      signal: options.signal,
+    });
+  }
+}
+
+export class DatasetsReviews extends DatasetsReviewsBase {
+  /** The automation of a review, from the organization inbox. */
+  async #automationOf(review: string, signal?: AbortSignal): Promise<string> {
+    let cursor: string | undefined;
+    do {
+      const page = await this.core.request<DatasetReviewInboxList>('datasetReviewRequests.list', {
+        query: { limit: 100, cursor, project: this.core.project },
+        signal,
+      });
+      const found = page.data.find((r) => r.id === review);
+      if (found) return found.automationId;
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    throw new EigenPalNotFoundError({
+      code: 'not_found',
+      message: `No dataset review ${review}.`,
+      hint: 'List the dataset reviews with datasets.reviews.list().',
+      issues: [],
+      requestId: '',
+    });
+  }
+
+  #read(automation: string, review: string, signal?: AbortSignal) {
+    return this.core.request<DatasetReviewDetail>('automations.datasetReviewRequests.get', {
+      path: { id: automation, reviewId: review },
+      signal,
+    });
+  }
+
+  /** A dataset review: progress, decisions, notes. With `wait`, polls until it is closed. */
+  async get(review: string, options: Wait & Signal = {}): Promise<DatasetReviewDetail> {
+    const automation = await this.#automationOf(review, options.signal);
+    const read = () => this.#read(automation, review, options.signal);
+    if (!options.wait) return read();
+    return waitUntil(this.core, read, (r) => REVIEW_FINAL.has(String(r.status)), options);
+  }
+
+  /** Comment on one example of a review (optionally on one field). */
+  async comment(
+    review: string,
+    example: string,
+    options: { text: string; field?: string } & Signal
+  ): Promise<unknown> {
+    const automation = await this.#automationOf(review, options.signal);
+    const detail = await this.#read(automation, review, options.signal);
+    const item = detail.items.find((i) => i.exampleName === example || i.id === example);
+    if (!item) {
+      throw new EigenPalError(`Example ${example} is not in review ${review}.`, { status: 0 });
+    }
+    return this.core.request('automations.datasetReviewRequests.updateItem', {
+      path: { id: automation, reviewId: review, itemId: item.id },
+      body: {
+        action: 'comment',
+        comment: options.text,
+        ...(options.field ? { fieldPath: options.field } : {}),
+      },
+      signal: options.signal,
+    });
+  }
+
+  /** Close a review; open decisions stay as they are. */
+  async close(review: string, options: Signal = {}): Promise<DatasetReviewDetail> {
+    const automation = await this.#automationOf(review, options.signal);
+    return this.core.request<DatasetReviewDetail>('automations.datasetReviewRequests.update', {
+      path: { id: automation, reviewId: review },
+      body: { status: 'closed' },
+      signal: options.signal,
+    });
+  }
+}
+
+export class EmailServers extends EmailServersBase {
+  /** Create the server of this name, or update it (secrets are write-only). */
+  async set(
+    name: string,
+    config: Omit<EmailServerCreateBody, 'name'> & Signal
+  ): Promise<EmailServer> {
+    const { signal, ...fields } = config;
+    let cursor: string | undefined;
+    do {
+      const page = await this.core.request<EmailServerList>('emailServers.list', {
+        query: { limit: 100, cursor },
+        signal,
+      });
+      const found = page.data.find((s) => (s as { name?: string }).name === name);
+      if (found) {
+        return this.core.request<EmailServer>('emailServers.update', {
+          path: { id: (found as { id: string }).id },
+          body: fields,
+          signal,
+        });
+      }
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return this.core.request<EmailServer>('emailServers.create', {
+      body: { ...fields, name },
+      signal,
+    });
+  }
+}
+
+export class Files extends FilesBase {
+  /** Upload a file once; pass `{ $fileId: file.id }` as a run input, to as many runs as you like. */
+  upload(
+    file: FileInput | Uint8Array | ArrayBuffer,
+    options: UploadOptions = {}
+  ): Promise<UploadedFile> {
+    return uploadFile(this.core, file, options);
+  }
+}
+
+export const RESOURCE_IMPLS: ResourceImpls = {
+  RunsResource: Runs,
+  ExperimentsResource: Experiments,
+  DatasetsReviewsResource: DatasetsReviews,
+  EmailServersResource: EmailServers,
+  FilesResource: Files,
+};

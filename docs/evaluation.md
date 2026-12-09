@@ -1,46 +1,28 @@
 # Evaluation
 
-Use evaluation APIs when you want to manage datasets, run examples, start
-experiments, and inspect evaluator scores from TypeScript.
-
-## Dataset examples
-
 ```ts
-const examples = await client.automations.examples.list('workflows.extract-invoice');
+// Run the dataset as an experiment and wait for the scores, as `eigenpal eval`.
+const experiment = await client.eval('invoice-extract', { examples: ['eur', 'usd'] });
+console.log(experiment.state, experiment.passedCount, experiment.failedCount);
 
-const example = await client.automations.examples.create('workflows.extract-invoice', {
-  name: 'acme-invoice',
-  input: { language: 'en' },
-  expected: { vendor: 'Acme' },
-});
+// Earlier experiments of an automation (by id, or by its name).
+const automation = await client.automations.get('invoice-extract');
+for await (const e of client.experiments.list(automation.id)) console.log(e.id, e.avgScore);
+const detail = await client.experiments.get(experiment.id);
 ```
 
-Examples contain input, expected JSON output, expected files, metadata, and
-optional overrides. For file-heavy datasets, prefer archive import/export so the
-folder layout stays portable.
+`eval` evaluates what is live, or a released version (`'invoice-extract@1.4.0'` or `{ version }`). Evaluating local source with a local dataset is the CLI's job: it reads the project folder.
 
-Dataset archives use the canonical `examples/<name>/input.json` layout with
-file references such as `{ "$file": "input/contract.pdf" }`. Legacy archives
-with `manifest.json`, `input/arguments.json`, `expected/output.json`, or
-`expected/error.json` are rejected; export a fresh ZIP before re-importing.
-
-## Experiments
+## Dataset reviews
 
 ```ts
-const experiment = await client.automations.experiments.create('workflows.extract-invoice', {
-  examples: [example.id],
+const review = await client.datasets.reviews.create(automation.id, {
+  title: 'Check totals',
+  exampleNames: ['eur', 'usd'],
 });
-
-const detail = await client.automations.experiments.get('workflows.extract-invoice', experiment.id);
+await client.datasets.reviews.comment(review.id, 'eur', {
+  text: 'Total includes VAT?',
+  field: 'total',
+});
+await client.datasets.reviews.get(review.id, { wait: true }); // until closed
 ```
-
-An experiment runs dataset examples and records automated evaluator scores.
-Older CLI docs may call the same id a `batchId`; API and SDK methods call it an
-`experimentId`.
-
-## Scores vs reviews
-
-Evaluator `score` values are automated results. Run review `verdict` values are
-human review decisions (`correct`, `incorrect`, or Nit). Use run review endpoints
-when humans correct or promote a real run into the dataset. See
-[Reviews](/concepts/reviews) for the review model.

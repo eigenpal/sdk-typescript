@@ -1,10 +1,22 @@
-import { EigenpalError, EigenpalTimeoutError, errorFromResponse } from './errors';
-import { createClient, createConfig, type Client, type Config } from './generated/client';
+/**
+ * `EigenPalClient`: the generated surface (one method per CLI command, same
+ * names) plus the hand-written project verbs `run`, `eval`, `release`,
+ * `promote`, `rollback` and the `api` escape hatch.
+ */
+import { Core, readEnv, type CoreOptions } from './core.js';
+import { EigenPalError } from './errors.js';
+import { EigenPalClientBase } from './generated/resources.gen.js';
 import type {
-  ApiErrorEnvelope,
-  RunsStartResponse as GeneratedRunStartResponse,
+  AutomationDetail,
+  CreatedProjectRelease,
+  ExperimentDetail,
+  ProjectPromotion,
+  ProjectRollback,
+  PromotionOperation,
+  ReleaseOperation,
   Run,
-} from './generated/types.gen';
+  RunAccepted,
+} from './generated/types.gen.js';
 import {
   buildRunJsonBody,
   buildRunMultipart,
@@ -15,641 +27,402 @@ import {
   resolveFileBlob,
   statUploadSize,
   type FileInput,
-  type PathFileInput,
-} from './lib/files';
-import { DEFAULT_MULTIPART_MAX_BYTES, keysRequiringPreUpload } from './lib/upload-limits';
-import { sleep } from './lib/upload-presigned-multipart';
-import { AuthResource } from './resources/auth';
-import { AutomationsResource } from './resources/automations';
-import { DatasetReviewRequestsResource } from './resources/dataset-review-requests';
-import { EmailServersResource } from './resources/email-servers';
-import { FilesResource } from './resources/files';
-import { FoldersResource } from './resources/folders';
-import { HumanReviewsResource } from './resources/human-reviews';
-import { ModelsResource } from './resources/models';
-import { RunsResource } from './resources/runs';
-import { TemplatesResource } from './resources/templates';
-import { buildTelemetryHeaders } from './telemetry';
+} from './lib/files.js';
+import { DEFAULT_MULTIPART_MAX_BYTES, keysRequiringPreUpload } from './lib/upload-limits.js';
+import { RESOURCE_IMPLS, runSettled, waitUntil } from './resources.js';
+import { uploadFile } from './upload-file.js';
 
-export interface EigenpalOptions {
+export interface EigenPalOptions extends CoreOptions {
   /**
-   * API key issued from Settings → API Keys (`eg_…`).
-   *
-   * Falls back to the `EIGENPAL_API_KEY` environment variable when omitted,
-   * so most users only need `new EigenpalClient()`.
+   * API key from Settings > API Keys. Defaults to `EIGENPAL_API_KEY`.
    */
   apiKey?: string;
-  /**
-   * Override the API base URL.
-   *
-   * Defaults to `EIGENPAL_BASE_URL` if set, otherwise `https://api.eigenpal.com`.
-   */
+  /** API base URL. Defaults to `EIGENPAL_BASE_URL`, then `https://api.eigenpal.com`. */
   baseUrl?: string;
-  /** Per-request timeout in milliseconds. Defaults to 60_000. */
+  /** Project (slug or id) for project routes and name lookups. Defaults to `EIGENPAL_PROJECT`. */
+  project?: string;
+  /** Per-request timeout in milliseconds (default 60 000). */
   timeoutMs?: number;
+  /** Retries on 429, 5xx and network errors (default 3). */
+  maxRetries?: number;
   /**
-   * Maximum total HTTP multipart body size before run files are pre-uploaded.
-   *
-   * Defaults to `EIGENPAL_MULTIPART_MAX_BYTES` or 4.5 MiB. Set `null` (or the
-   * environment value `none`) to disable pre-uploads and keep every file on
-   * the run's multipart request, typically for self-hosted deployments.
+   * Largest multipart run body before files are uploaded first (default
+   * `EIGENPAL_MULTIPART_MAX_BYTES` or 4.5 MiB); `null` keeps every file in the
+   * run request (self-hosted).
    */
   multipartMaxBytes?: number | null;
-  /** How many times to retry on 5xx / 429 / network errors. Defaults to 3. */
-  maxRetries?: number;
-  /** Inject a custom fetch implementation (testing). Defaults to global fetch. */
-  fetch?: typeof globalThis.fetch;
-  /** Extra headers attached to every request (debug ids, custom user-agent suffix, etc.). */
-  defaultHeaders?: Record<string, string>;
 }
-
-const DEFAULT_BASE_URL = 'https://api.eigenpal.com';
-const DEFAULT_TIMEOUT_MS = 60_000;
-const DEFAULT_MAX_RETRIES = 3;
-
-/**
- * Result shape returned by hey-api operation calls. We let hey-api default
- * to `throwOnError: false` so we can centralize error mapping and retries
- * in `_request`. The `error` field carries the parsed `ApiErrorEnvelope`
- * for non-2xx responses; `data` is the success payload. `response` is
- * optional only because hey-api's types declare it that way — at runtime
- * it's always present once the fetch resolves.
- */
-export interface OperationResult<T> {
-  data?: T;
-  error?: unknown;
-  response?: Response;
-  request?: Request;
-}
-
-export interface RequestDispatchOptions {
-  responseKind?: 'json' | 'binary';
-  /**
-   * The request is not idempotent (run start, rerun): a lost response may mean
-   * the server already acted. Retry only when the server explicitly refused
-   * the request (429, or 503 with `Retry-After`); never on network errors,
-   * timeouts or other 5xx, which would create duplicate runs.
-   */
-  nonIdempotent?: boolean;
-}
-
-export type RunTarget =
-  | string
-  | {
-      type: 'workflow' | 'agent';
-      id?: string;
-      slug?: string;
-      version?: string;
-    };
 
 export type RunInput = Record<string, unknown>;
 
-/** Third argument to `client.run()` — transport knobs, not workflow/agent input. */
-export interface RunCallOptions {
-  tags?: string | string[];
-  waitForCompletion?: number;
+export interface RunOptions {
+  /**
+   * What to run: `live` (default), a release (`1.4.0`), a range of releases
+   * (`^1.4`) or a 40-character commit sha. Also `name@version` in the first
+   * argument.
+   */
+  version?: string;
+  tags?: string[];
+  /** Project slug. Also `project/name` in the first argument. */
+  project?: string;
   overrides?: { steps?: Record<string, Record<string, unknown>> };
   metadata?: Record<string, unknown>;
+  /** Wait for the outcome (default true, as `eigenpal run`). `false` answers as soon as it is queued. */
+  wait?: boolean;
+  /** How long to wait (default 30 minutes); then `EigenPalTimeoutError` with `.record`. */
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
-export interface RerunOptions {
-  version?: 'latest' | 'original' | string;
-  waitForCompletion?: number;
+export interface EvalOptions {
+  /** Example names; default every example of the dataset. */
+  examples?: string[];
+  /** A released version to evaluate; default what is live. */
+  version?: string;
+  /** Runs at the same time. */
+  concurrency?: number;
+  tags?: string[];
+  project?: string;
+  wait?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface LifecycleOptions {
+  project?: string;
+  /** Answer what would happen (`planned`) and change nothing. */
+  dryRun?: boolean;
+  wait?: boolean;
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
 /**
- * Run-start response — async bodies are `{ id, type, finished: false }` (201);
- * wait-expired bodies use the same shape (202); sync terminal completion matches
- * `client.runs.get(id)` (200).
- * Aliases the generated OpenAPI type so the handwritten and generated surfaces
- * can never diverge.
- */
-export type RunStartResponse = GeneratedRunStartResponse;
-
-/** Narrow `RunStartResponse` to a terminal run with `output` and related fields. */
-export function isRunFinished(run: RunStartResponse): run is Run {
-  return run.finished === true;
-}
-
-/**
- * The EigenPal SDK client.
+ * The EigenPal API client. Methods mirror the CLI: `eigenpal runs get <run>`
+ * is `client.runs.get(run)`.
  *
  * ```ts
- * import { EigenpalClient } from '@eigenpal/sdk';
- *
- * // Reads EIGENPAL_API_KEY from env automatically.
- * const client = new EigenpalClient();
- *
- * // Async — enqueue and poll later.
- * const { id } = await client.run('workflows.extract-invoice', { language: 'en' });
- *
- * // Sync (server holds the connection up to 60s).
- * const result = await client.run(
- *   'workflows.extract-invoice',
- *   { language: 'en' },
- *   { waitForCompletion: 60 }
- * );
- *
- * // Inspect the final run later.
- * const final = await client.runs.get(id);
+ * const client = new EigenPalClient({ project: 'finance-ops' }); // EIGENPAL_API_KEY from env
+ * const run = await client.run('invoice-extract', { document: { path: './invoice.pdf' } });
+ * for await (const r of client.runs.list({ state: 'failed' })) console.log(r.id);
  * ```
  */
-export class EigenpalClient {
-  /** API key identity and current tenant context. */
-  public readonly auth: AuthResource;
-  /** Configured text, vision, and OCR models for this tenant environment. */
-  public readonly models: ModelsResource;
-  /** Automation metadata across workflows and agents. Start runs with `client.run(...)`. */
-  public readonly automations: AutomationsResource;
-  /** Tenant-wide dataset review inbox. Reviewer-facing: no workflow access required. */
-  public readonly datasetReviewRequests: DatasetReviewRequestsResource;
-  /** Workflow and template folder trees. Nested agent directories in Git are not folders. */
-  public readonly folders: FoldersResource;
-  /** Tenant-wide run operations across workflow, agent, manual, and eval runs. */
-  public readonly runs: RunsResource;
-  /** Reusable uploaded files that can be referenced by later runs. */
-  public readonly files: FilesResource;
-  /** Human review queue tasks created by workflow and agent runs. */
-  public readonly humanReviews: HumanReviewsResource;
-  /** Tenant-scoped DOCX/XLSX templates with immutable content revisions. */
-  public readonly templates: TemplatesResource;
-  /** Outbound email servers for workflow Email actions. Secrets are never returned. */
-  public readonly emailServers: EmailServersResource;
+export class EigenPalClient extends EigenPalClientBase {
+  readonly #multipartMaxBytes: number | null;
 
-  /** Underlying hey-api client. Use `getRawClient()` for advanced cases. */
-  private readonly client: Client;
-  private readonly maxRetries: number;
-  private readonly timeoutMs: number;
-  private readonly multipartMaxBytes: number | null;
+  constructor(options: EigenPalOptions = {}) {
+    const core = new Core(options);
+    super(core, RESOURCE_IMPLS);
+    this.#multipartMaxBytes = resolveMultipartMaxBytes(options.multipartMaxBytes);
+  }
 
-  constructor(options: EigenpalOptions = {}) {
-    const apiKey = options.apiKey ?? readEnv('EIGENPAL_API_KEY');
-    if (!apiKey) {
-      throw new EigenpalError(
-        'Missing API key. Pass `new EigenpalClient({ apiKey })` or set the EIGENPAL_API_KEY environment variable.',
-        { status: 0 }
-      );
-    }
-
-    this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.multipartMaxBytes = resolveMultipartMaxBytes(options.multipartMaxBytes);
-
-    const baseUrl = options.baseUrl ?? readEnv('EIGENPAL_BASE_URL') ?? DEFAULT_BASE_URL;
-    const config: Config = createConfig({
-      baseUrl,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        // SDK telemetry headers (X-Eigenpal-Sdk-*) + a richer User-Agent.
-        // User-supplied defaultHeaders override these so callers can opt out
-        // of telemetry by passing their own User-Agent / X-Eigenpal-Sdk.
-        ...buildTelemetryHeaders(),
-        ...(options.defaultHeaders ?? {}),
-      },
+  /**
+   * The live automation of a bare name in the project. The server answers 409
+   * `ambiguous_automation` when a workflow and an agent share the name.
+   */
+  async #automation(name: string, project?: string, signal?: AbortSignal) {
+    const detail = await this.core.request<AutomationDetail>('automations.get', {
+      path: { id: name },
+      query: { project: project ?? this.core.project },
+      signal,
     });
-
-    this.client = createClient(config);
-    if (options.fetch) {
-      // hey-api's Config types `fetch` as `typeof fetch` (DOM type that
-      // includes `preconnect`). At runtime any `(Request) => Promise<Response>`
-      // works; cast to bypass the structural mismatch.
-      this.client.setConfig({ fetch: options.fetch as never });
-    }
-    this.installTimeoutInterceptor();
-
-    this.auth = new AuthResource(this.client, this._request.bind(this));
-    this.models = new ModelsResource(this.client, this._request.bind(this));
-    this.automations = new AutomationsResource(this.client, this._request.bind(this));
-    this.datasetReviewRequests = new DatasetReviewRequestsResource(
-      this.client,
-      this._request.bind(this)
-    );
-    this.folders = new FoldersResource(this.client, this._request.bind(this));
-    this.runs = new RunsResource(this.client, this._request.bind(this));
-    this.files = new FilesResource(this.client, this._request.bind(this));
-    this.humanReviews = new HumanReviewsResource(this.client, this._request.bind(this));
-    this.templates = new TemplatesResource(this.client, this._request.bind(this), this.files);
-    this.emailServers = new EmailServersResource(this.client, this._request.bind(this));
+    return { detail };
   }
 
-  /** Expose the underlying hey-api client for advanced use (custom interceptors, etc.). */
-  getRawClient(): Client {
-    return this.client;
-  }
-
+  /**
+   * Run an automation (`[<project>/]<name>[@<version>]`) and wait for the
+   * outcome: the answer is the `Run`. With `wait: false` the answer is
+   * `RunAccepted`, as soon as it is queued. Inputs are values or files
+   * (`{ path }`, Blob, `toFile(...)`); large files are uploaded first.
+   * A failed run is data (`state: 'failed'`), not an exception.
+   *
+   * CLI: `eigenpal run [<project>/]<automation>[@<version>]` · Route: `POST /v1/runs`
+   */
+  run(
+    automation: string,
+    input: RunInput | undefined,
+    options: RunOptions & { wait: false }
+  ): Promise<RunAccepted>;
+  run(automation: string, input?: RunInput, options?: RunOptions & { wait?: true }): Promise<Run>;
+  run(automation: string, input?: RunInput, options?: RunOptions): Promise<Run | RunAccepted>;
   async run(
-    target: RunTarget,
-    input?: RunInput,
-    options: RunCallOptions = {}
-  ): Promise<RunStartResponse> {
-    assertRunTarget(target);
-    assertInputNotOptionsBag(input);
-
-    const { pathTarget, version } = pathTargetFromRunTarget(target);
-    const query = runQuery({
-      waitForCompletion: options.waitForCompletion,
-      version,
-    });
-
-    const preparedInput = input ? await this.prepareRunFileInputs(input, options.signal) : input;
-
-    if (hasFileInput(preparedInput)) {
-      // Small files stay on the explicit multipart contract (and on-prem has no
-      // Vercel body ceiling). Large values were already replaced with $fileId.
-      const { formData } = await buildRunMultipart({
-        target: pathTarget,
-        input: preparedInput,
-        overrides: options.overrides,
-        metadata: options.metadata,
-        tags: options.tags,
-      });
-      return this._request<RunStartResponse>(
-        () =>
-          this.client.post({
-            url: '/v1/runs',
-            query,
-            body: formData,
-            bodySerializer: null,
-            headers: { 'Content-Type': null },
-            signal: options.signal,
-          }) as Promise<OperationResult<RunStartResponse>>,
-        { nonIdempotent: true }
-      );
-    }
-
-    const body = {
-      ...buildRunJsonBody(pathTarget, preparedInput, options.overrides, options.metadata),
-      ...(options.tags !== undefined ? { tags: options.tags } : {}),
+    automation: string,
+    input: RunInput = {},
+    options: RunOptions = {}
+  ): Promise<Run | RunAccepted> {
+    const address = parseAddress(automation);
+    const prepared = await this.#prepareRunFileInputs(input, options.signal);
+    const wait = options.wait ?? true;
+    const start = {
+      project: options.project ?? address.project ?? this.core.project,
+      automation: address.automation,
+      version: options.version ?? address.version,
+      // The server holds a short run's answer, so it often returns in one call.
+      wait: wait ? SERVER_HOLD_SECONDS : undefined,
     };
-    return this._request<RunStartResponse>(
+    const extra = {
+      tags: options.tags,
+      overrides: options.overrides,
+      metadata: options.metadata,
+    };
+    const body = hasFileInput(prepared)
+      ? (await buildRunMultipart({ ...start, ...extra, input: prepared })).formData
+      : buildRunJsonBody(start, prepared, extra);
+    const started = await this.core.request<Run | RunAccepted>('runs.start', {
+      body,
+      signal: options.signal,
+    });
+    if (!wait) return started as RunAccepted;
+    if (runSettled(started)) return started as Run;
+    return waitUntil(
+      this.core,
       () =>
-        this.client.post({
-          url: '/v1/runs',
-          query,
-          body,
-          signal: options.signal,
-        }) as Promise<OperationResult<RunStartResponse>>,
-      { nonIdempotent: true }
+        this.core.request<Run>('runs.get', { path: { id: started.id }, signal: options.signal }),
+      runSettled,
+      options
     );
   }
 
   /**
-   * Pre-upload file values when the aggregate multipart payload (all file
-   * bytes + envelope headroom) would exceed the configured body limit.
-   * Remaining small files keep the multipart path for a single round-trip;
-   * a null limit keeps every file there.
+   * Evaluate an automation on its dataset (what is live, or `version`) and
+   * wait for the scores.
+   *
+   * CLI: `eigenpal eval <automation>[@<version>]` · Route: `POST /v1/automations/{id}/experiments`
    */
-  private async prepareRunFileInputs(input: RunInput, signal?: AbortSignal): Promise<RunInput> {
-    if (!hasFileInput(input)) return input;
+  async eval(automation: string, options: EvalOptions = {}): Promise<ExperimentDetail> {
+    const address = parseAddress(automation);
+    const { detail } = await this.#automation(
+      address.automation,
+      options.project ?? address.project,
+      options.signal
+    );
+    const version = options.version ?? address.version;
+    const created = await this.core.request<{ id: string }>('automations.experiments.create', {
+      path: { id: detail.id },
+      body: {
+        ...(options.examples ? { examples: options.examples } : {}),
+        ...(version ? { version } : {}),
+        ...(options.concurrency ? { concurrency: options.concurrency } : {}),
+        ...(options.tags ? { tags: options.tags } : {}),
+      },
+      signal: options.signal,
+    });
+    const read = () =>
+      this.core.request<ExperimentDetail>('automations.experiments.get', {
+        path: { id: detail.id, experimentId: created.id },
+        signal: options.signal,
+      });
+    if (options.wait === false) return read();
+    return waitUntil(
+      this.core,
+      read,
+      (e) => ['succeeded', 'failed', 'cancelled'].includes(String(e.state)),
+      options
+    );
+  }
 
+  /**
+   * Release the project: `patch`, `minor`, `major` or `X.Y.Z`. From a branch
+   * (`branch`) it lands the branch first. The server works on it as an
+   * operation; this polls it until it ends (`state`: succeeded with the
+   * release in `result`, failed with `error`, or waiting for a person to
+   * merge the request). `wait: false` answers the operation at once;
+   * `dryRun` answers the plan.
+   *
+   * CLI: `eigenpal release <patch|minor|major|X.Y.Z>` · Route: `POST /v1/projects/{id}/releases`
+   */
+  release(
+    size: string,
+    options: LifecycleOptions & { notes?: string; ref?: string; branch?: string; dryRun: true }
+  ): Promise<CreatedProjectRelease>;
+  release(
+    size: string,
+    options?: LifecycleOptions & { notes?: string; ref?: string; branch?: string }
+  ): Promise<ReleaseOperation>;
+  release(
+    size: string,
+    options: LifecycleOptions & { notes?: string; ref?: string; branch?: string } = {}
+  ): Promise<ReleaseOperation | CreatedProjectRelease> {
+    return this.core.request<ReleaseOperation | CreatedProjectRelease>(
+      'projects.releases.create',
+      {
+        body: {
+          version: size,
+          notes: options.notes,
+          ref: options.ref,
+          branch: options.branch,
+          dryRun: options.dryRun,
+        },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'path', wait: operationWait(options) }
+    );
+  }
+
+  /**
+   * Move a release or a checked commit to the next environment (`environment`).
+   * The server works on it as an operation (it builds the source first when
+   * needed); this polls it until the request is open (`result`) or it failed.
+   * `wait: false` answers the operation at once; `dryRun` answers the plan.
+   *
+   * CLI: `eigenpal promote [version]` · Route: `POST /v1/projects/{id}/promote`
+   */
+  promote(
+    version: string | undefined,
+    options: LifecycleOptions & { environment?: string; ref?: string; dryRun: true }
+  ): Promise<ProjectPromotion>;
+  promote(
+    version?: string,
+    options?: LifecycleOptions & { environment?: string; ref?: string }
+  ): Promise<PromotionOperation>;
+  promote(
+    version?: string,
+    options: LifecycleOptions & { environment?: string; ref?: string } = {}
+  ): Promise<PromotionOperation | ProjectPromotion> {
+    return this.core.request<PromotionOperation | ProjectPromotion>(
+      'projects.promote',
+      {
+        body: {
+          environment: options.environment,
+          ref: version ?? options.ref,
+          dryRun: options.dryRun,
+        },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'path', wait: operationWait(options) }
+    );
+  }
+
+  /**
+   * Make the build of an earlier release live again (default the one live
+   * before). The release left is withdrawn unless `keepRelease`.
+   *
+   * CLI: `eigenpal rollback [version]` · Route: `POST /v1/projects/{id}/rollback`
+   */
+  rollback(
+    version?: string,
+    options: Omit<LifecycleOptions, 'wait' | 'timeoutMs'> & {
+      keepRelease?: boolean;
+      environment?: string;
+    } = {}
+  ): Promise<ProjectRollback> {
+    return this.core.request<ProjectRollback>(
+      'projects.rollback',
+      {
+        body: {
+          to: version,
+          keepRelease: options.keepRelease,
+          environment: options.environment,
+          dryRun: options.dryRun,
+        },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'path' }
+    );
+  }
+
+  /**
+   * Any route of the API reference, by method and path (`/v1/...`): the
+   * escape hatch, as `eigenpal api`.
+   */
+  api(
+    method: string,
+    path: string,
+    options: {
+      query?: Record<string, string | number | boolean | undefined>;
+      body?: unknown;
+      signal?: AbortSignal;
+    } = {}
+  ): Promise<unknown> {
+    return this.core.api(method, path, options);
+  }
+
+  /** Upload files that would push the multipart run body over the limit; keep the rest inline. */
+  async #prepareRunFileInputs(input: RunInput, signal?: AbortSignal): Promise<RunInput> {
+    if (!hasFileInput(input)) return input;
     const resolved: Array<{ key: string; file: FileInput; filename: string; size: number }> = [];
     for (const [key, value] of Object.entries(input)) {
       if (!isFileInput(value)) continue;
-      if (isPathFileInput(value)) {
+      if (isPathFileInput(value) || (isReadStream(value) && typeof value.path === 'string')) {
         try {
           const meta = await statUploadSize(value);
-          resolved.push({
-            key,
-            file: value,
-            filename: meta.filename,
-            size: meta.size,
-          });
+          const file: FileInput = isPathFileInput(value) ? value : { path: String(value.path) };
+          resolved.push({ key, file, filename: meta.filename, size: meta.size });
           continue;
         } catch {
-          // Fake or unreadable stream paths still drain, matching prior SDK behavior.
-        }
-      }
-      if (isReadStream(value) && typeof value.path === 'string') {
-        try {
-          const meta = await statUploadSize(value);
-          const pathInput: PathFileInput = { path: value.path };
-          resolved.push({
-            key,
-            file: pathInput,
-            filename: meta.filename,
-            size: meta.size,
-          });
-          continue;
-        } catch {
-          // Fake or unreadable stream paths still drain, matching prior SDK behavior.
+          // An unreadable path or a fake stream still goes inline.
         }
       }
       const { blob, filename } = await resolveFileBlob(value);
       resolved.push({ key, file: blob, filename, size: blob.size });
     }
-
-    const preUploadKeys = keysRequiringPreUpload(
+    const upload = keysRequiringPreUpload(
       resolved.map(({ key, size }) => ({ key, size })),
-      this.multipartMaxBytes
+      this.#multipartMaxBytes
     );
-
     const next: RunInput = { ...input };
     for (const { key, file, filename } of resolved) {
-      if (preUploadKeys.has(key)) {
-        const uploaded = await this.files.upload(file, {
+      if (upload.has(key)) {
+        const uploaded = await uploadFile(this.core, file, {
           filename,
           signal,
-          purpose: 'run-input',
+          purpose: 'run_input',
         });
         next[key] = { $fileId: uploaded.id };
-        continue;
+      } else if (typeof Blob !== 'undefined' && file instanceof Blob) {
+        next[key] = new File([file], filename, { type: file.type || 'application/octet-stream' });
+      } else {
+        next[key] = file;
       }
-      // Prefer a concrete Blob/File so drained streams can still be multiparted.
-      if (typeof Blob !== 'undefined' && file instanceof Blob) {
-        next[key] =
-          typeof File !== 'undefined'
-            ? new File([file], filename, { type: file.type || 'application/octet-stream' })
-            : file;
-        continue;
-      }
-      next[key] = file;
     }
     return next;
   }
-
-  async rerun(runId: string, options: RerunOptions = {}): Promise<RunStartResponse> {
-    const query: { version?: string; wait_for_completion?: number } = {};
-    if (options.version && options.version !== 'latest') {
-      query.version = options.version;
-    }
-    if (options.waitForCompletion !== undefined) {
-      query.wait_for_completion = options.waitForCompletion;
-    }
-
-    return this._request<RunStartResponse>(
-      () =>
-        this.client.post({
-          url: '/v1/runs/{id}/rerun',
-          path: { id: runId },
-          query: Object.keys(query).length > 0 ? query : undefined,
-          signal: options.signal,
-        }) as Promise<OperationResult<RunStartResponse>>
-    );
-  }
-
-  /**
-   * Run an operation with automatic retries on 5xx / 429 / network errors,
-   * and centralized error mapping into typed `EigenpalError` subclasses.
-   * Non-idempotent calls (`options.nonIdempotent`) retry only on 429 and on
-   * 503 with `Retry-After`.
-   *
-   * Resources call this via the bound `_request` they receive at construction.
-   * The retry budget is `maxRetries`; backoff is exponential (250ms × 2^attempt)
-   * unless the response carries a `Retry-After` header.
-   */
-  private async _request<T>(
-    call: () => Promise<OperationResult<T>>,
-    options: RequestDispatchOptions = {}
-  ): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const result = await call();
-        const response = result.response;
-        const status = response?.status ?? 0;
-        // Guard against misconfigured `baseUrl` pointed at an HTML host
-        // (e.g. `https://eigenpal.com` instead of `https://api.eigenpal.com`).
-        // Fires for both 2xx and non-2xx so a 4xx with HTML surfaces a typed
-        // baseUrl-pointing error instead of a misleading NotFoundError or a
-        // downstream JSON-parse crash. 0.4.10 shipped with this footgun.
-        //
-        // Don't run on retriable statuses — a 503 maintenance page from a
-        // CDN is transient and should consume retry budget, not throw on
-        // attempt zero. Only fire when we're about to surface the response
-        // as a final result or final error.
-        const retriable = options.nonIdempotent
-          ? isRefusedStatus(status, response)
-          : isRetriableStatus(status);
-        const willRetry = retriable && attempt < this.maxRetries;
-        if (response && !willRetry) {
-          if (options.responseKind === 'binary') assertBinaryResponse(response);
-          else assertJsonResponse(response);
-        }
-        if (response && response.ok && result.data !== undefined) {
-          return result.data;
-        }
-        // Non-2xx (or response missing — treat as opaque failure).
-        if (willRetry) {
-          await sleep(retryDelay(response, attempt));
-          continue;
-        }
-        const envelope = asEnvelope(result.error);
-        const retryAfter = parseRetryAfter(response?.headers.get('retry-after') ?? null);
-        throw errorFromResponse(status, envelope, retryAfter);
-      } catch (err) {
-        // Re-throw mapped EigenpalError subclasses as-is.
-        if (err instanceof EigenpalError) throw err;
-        // Network/abort error — retry if budget allows. AbortSignal aborts
-        // surface as DOMException — we treat them as terminal (don't retry).
-        if (isAbortError(err)) throw err;
-        if (!options.nonIdempotent && attempt < this.maxRetries) {
-          await sleep(backoff(attempt));
-          continue;
-        }
-        throw err;
-      }
-    }
-  }
-
-  /**
-   * Add a request-level default timeout. The hey-api client honors any
-   * `signal` the caller passes; we only attach a fresh AbortController when
-   * none is provided (so per-call signals always win).
-   */
-  private installTimeoutInterceptor(): void {
-    const timeoutMs = this.timeoutMs;
-    if (timeoutMs <= 0) return;
-
-    this.client.interceptors.request.use(async (req) => {
-      if (req.signal) return req;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(new EigenpalTimeoutError()), timeoutMs);
-      // unref keeps the timer from holding the Node.js event loop open after
-      // the request resolves. Browsers don't have unref — guard with `?.`.
-      timer.unref?.();
-      return new Request(req, { signal: ctrl.signal });
-    });
-  }
 }
 
-function pathTargetFromRunTarget(target: RunTarget): { pathTarget: string; version?: string } {
-  if (typeof target === 'string') {
-    const [pathTarget, version, extra] = target.split('@');
-    if (!pathTarget || version === '' || extra !== undefined) {
-      throw new EigenpalError('Run target strings must be <target> or <target>@<version>.', {
-        status: 0,
-      });
-    }
-    return { pathTarget, version: version && version !== 'latest' ? version : undefined };
-  }
-  const idOrSlug = target.slug ?? target.id;
-  if (!idOrSlug) {
-    throw new EigenpalError('Run target objects require `slug` or `id`.', { status: 0 });
-  }
-  const name =
-    target.type === 'agent'
-      ? agentPathTarget(idOrSlug)
-      : `workflows.${idOrSlug.split('/').join('.')}`;
+/** Seconds the server holds a run start before answering `202`. */
+const SERVER_HOLD_SECONDS = 30;
+
+/** `[<project>/]<automation>[@<version>]`, as the CLI writes it. The server checks the parts. */
+function parseAddress(text: string): { project?: string; automation: string; version?: string } {
+  const at = text.indexOf('@');
+  const path = at < 0 ? text : text.slice(0, at);
+  const slash = path.indexOf('/');
   return {
-    pathTarget: name,
-    version: target.version && target.version !== 'latest' ? target.version : undefined,
+    ...(slash < 0 ? {} : { project: path.slice(0, slash) }),
+    automation: path.slice(slash + 1),
+    ...(at < 0 ? {} : { version: text.slice(at + 1) }),
   };
 }
 
-function agentPathTarget(idOrSlug: string): string {
-  if (!idOrSlug.includes('.')) return `agents.${idOrSlug.split('/').join('.')}`;
-  if (!idOrSlug.startsWith('agents.')) {
-    throw new EigenpalError(`Agent target must be rooted at "agents.", got "${idOrSlug}".`, {
-      status: 0,
-    });
-  }
-  return idOrSlug;
-}
-
-function runQuery(options: {
-  waitForCompletion?: number;
-  version?: string;
-}): { wait_for_completion?: number; version?: string } | undefined {
-  const query: { wait_for_completion?: number; version?: string } = {};
-  if (options.waitForCompletion !== undefined)
-    query.wait_for_completion = options.waitForCompletion;
-  if (options.version) query.version = options.version;
-  return Object.keys(query).length > 0 ? query : undefined;
-}
-
-function assertJsonResponse(response: Response): void {
-  // 204 No Content has no body — accept silently.
-  if (response.status === 204) return;
-  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-  // Match `application/json`, `application/problem+json`, etc. Empty
-  // Content-Type is tolerated since some proxies strip it on small bodies.
-  if (
-    contentType === '' ||
-    contentType.includes('json') ||
-    contentType.includes('octet-stream') ||
-    contentType.includes('zip')
-  )
-    return;
-  throw new EigenpalError(
-    `Expected a JSON response from the API but got Content-Type "${contentType}". ` +
-      `This usually means \`baseUrl\` points at a non-API host (e.g. the marketing site or ` +
-      `a misconfigured proxy). Set \`baseUrl\` to your EigenPal instance root, ` +
-      `e.g. "https://api.eigenpal.com".`,
-    { status: response.status }
-  );
-}
-
-function assertBinaryResponse(response: Response): void {
-  if (response.status === 204) return;
-  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-  if (contentType === '' || (!contentType.includes('html') && !contentType.includes('json'))) {
-    return;
-  }
-  throw new EigenpalError(
-    `Expected a binary response from the API but got Content-Type "${contentType}". ` +
-      `This usually means \`baseUrl\` points at a non-API host or a misconfigured proxy.`,
-    { status: response.status }
-  );
-}
-
-function assertRunTarget(target: RunTarget): void {
-  if (typeof target === 'object' && target !== null && 'target' in target) {
-    throw new EigenpalError(
-      'Pass the run target as the first argument to client.run(target, input?, options?). ' +
-        'Do not wrap it in { target }.',
-      { status: 0 }
-    );
-  }
-}
-
-function assertInputNotOptionsBag(input: RunInput | undefined): void {
-  if (!input || typeof input !== 'object') return;
-  if (
-    'waitForCompletion' in input ||
-    'overrides' in input ||
-    'metadata' in input ||
-    'signal' in input
-  ) {
-    throw new EigenpalError(
-      'Pass workflow/agent input as the second argument and { waitForCompletion, overrides, metadata, signal } as the third.',
-      { status: 0 }
-    );
-  }
-}
-
-function isRetriableStatus(status: number): boolean {
-  return status >= 500 || status === 429;
-}
-
-/** The server explicitly refused the request, so retrying cannot duplicate work. */
-function isRefusedStatus(status: number, response: Response | undefined): boolean {
-  if (status === 429) return true;
-  return status === 503 && response?.headers.get('retry-after') != null;
-}
-
-function retryDelay(response: Response | undefined, attempt: number): number {
-  const retryAfterSec = parseRetryAfter(response?.headers.get('retry-after') ?? null);
-  return retryAfterSec !== undefined ? retryAfterSec * 1000 : backoff(attempt);
-}
-
-function backoff(attempt: number): number {
-  return 250 * 2 ** attempt; // 250, 500, 1000, 2000ms
-}
-
-function parseRetryAfter(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
-}
-
-function isAbortError(err: unknown): boolean {
-  if (err instanceof EigenpalTimeoutError) return true;
-  if (typeof err === 'object' && err !== null && 'name' in err) {
-    return (err as { name: string }).name === 'AbortError';
-  }
-  return false;
-}
-
-function asEnvelope(error: unknown): ApiErrorEnvelope | undefined {
-  if (error && typeof error === 'object' && Array.isArray((error as { issues?: unknown }).issues)) {
-    return error as ApiErrorEnvelope;
-  }
-  return undefined;
-}
-
-/**
- * Read a single env var as a fallback for an explicit constructor option.
- *
- * The repo's `no-process-env` rule pushes other packages toward
- * `@eigenpal/env`, but this is a published SDK — it can't pull internal
- * env infrastructure. The disables below are scoped to this one helper.
- */
-function readEnv(name: string): string | undefined {
-  // eslint-disable-next-line no-process-env
-  if (typeof process !== 'undefined' && process.env) {
-    // eslint-disable-next-line no-process-env
-    const v = process.env[name];
-    return v && v.length > 0 ? v : undefined;
-  }
-  return undefined;
+/** Poll a release or promotion operation until it ends (not for a dry run, which answers a plan). */
+function operationWait(options: LifecycleOptions) {
+  return {
+    enabled: !options.dryRun && (options.wait ?? true),
+    poll: 'projects.operations.get' as const,
+    idParam: 'operationId',
+    field: 'state',
+    final: ['succeeded', 'failed', 'waiting'],
+    timeoutMs: options.timeoutMs,
+  };
 }
 
 function resolveMultipartMaxBytes(explicit: number | null | undefined): number | null {
   if (explicit !== undefined) {
     if (explicit === null) return null;
     if (Number.isSafeInteger(explicit) && explicit >= 0) return explicit;
-    throw new EigenpalError('multipartMaxBytes must be a non-negative integer or null.', {
+    throw new EigenPalError('multipartMaxBytes must be a non-negative integer or null.', {
       status: 0,
     });
   }
-
   const raw = readEnv('EIGENPAL_MULTIPART_MAX_BYTES')?.trim().toLowerCase();
   if (!raw) return DEFAULT_MULTIPART_MAX_BYTES;
   if (raw === 'none' || raw === 'null' || raw === 'unlimited') return null;
   const parsed = Number(raw);
   if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
-  throw new EigenpalError(
+  throw new EigenPalError(
     'EIGENPAL_MULTIPART_MAX_BYTES must be a non-negative integer or one of: none, null, unlimited.',
     { status: 0 }
   );

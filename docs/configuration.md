@@ -1,62 +1,38 @@
 # Configuration
 
 ```ts
-new EigenpalClient({
-  apiKey: 'eig_live_...', // or EIGENPAL_API_KEY env var
-  baseUrl: 'https://api.eigenpal.com', // or EIGENPAL_BASE_URL env var
-  timeoutMs: 60_000, // per-request timeout
-  maxRetries: 3, // 5xx / 429 / network
-  defaultHeaders: { 'X-Trace-Id': '...' }, // merged into every request
-  fetch: customFetch, // override the global fetch (testing)
+new EigenPalClient({
+  apiKey: process.env.EIGENPAL_API_KEY, // the default
+  baseUrl: 'https://api.eigenpal.com', // or EIGENPAL_BASE_URL
+  project: 'finance-ops', // or EIGENPAL_PROJECT
+  timeoutMs: 60_000, // per request
+  maxRetries: 3, // 429, 5xx and network errors
+  multipartMaxBytes: 4.5 * 1024 * 1024, // larger run files are uploaded first; null keeps them inline
+  defaultHeaders: { 'X-Trace-Id': '...' },
+  fetch: customFetch, // tests
 });
 ```
 
 ## API key
 
-`apiKey` always wins. If omitted, the SDK reads `EIGENPAL_API_KEY` from the environment. If neither is set, the constructor throws.
+`apiKey` wins; without it the SDK reads `EIGENPAL_API_KEY`; with neither the constructor throws. Keep keys in an environment variable or a secret manager.
 
-Issue keys from the dashboard under **Developers → API keys** with **Full access**; an **Observability (read-only)** key only reads Prometheus metrics. Keep keys in env vars or a secret manager; never check them into git.
+## Project
 
-## Self-hosted
+`project` is the CLI's `--project`: the project (slug or id) of `status()`, `release()`, `promote()`, `rollback()`, `releases.*`, and the project names are looked up in. Every method that takes a project also accepts `{ project }` for one call. A project route with no project throws before it sends anything.
 
-Point at your own deployment via `baseUrl`:
+## Base URL
 
-```ts
-new EigenpalClient({
-  baseUrl: process.env.EIGENPAL_BASE_URL ?? 'https://eigenpal.acme.internal',
-});
-```
+`baseUrl` is the instance root: `https://api.eigenpal.com` (default), a self-hosted origin, or one ending in `/api` or `/api/v1`. Methods call `/v1/...` under it.
 
-`baseUrl` overrides `EIGENPAL_BASE_URL`. Defaults to `https://api.eigenpal.com` for cloud API calls. Studio browser clients continue to use same-origin `/api/v1`.
+## Retries
 
-## Timeouts
+Reads retry on 429, 5xx and network errors with backoff (`Retry-After` when the server sends it). Calls a lost answer may already have done (start a run, release, rollback, promote, upload) retry only when the server refused them: 429, or 503 with `Retry-After`.
 
-`timeoutMs` applies per-request. The per-call `signal` (an `AbortSignal`) wins if you pass one.
+## Waiting
 
-For runs longer than `timeoutMs`, start asynchronously with `client.run(...)` and poll `client.runs.get(id)`. Use `client.run(..., { waitForCompletion })` only when you want the server to hold the request briefly.
+A method waits exactly when its CLI command waits: `run`, `eval`, `release`, `rollback` and `runs.rerun` wait by default (`wait: false` answers at once); `runs.get`, `experiments.get` and `datasets.reviews.get` wait with `wait: true`; `promote` answers once the request is open. `timeoutMs` bounds a wait (default 30 minutes).
 
-## Custom headers
+## Telemetry
 
-`defaultHeaders` is merged into every outgoing request. Useful for tracing, custom user-agent suffixes, or anything else your infrastructure needs:
-
-```ts
-new EigenpalClient({
-  defaultHeaders: {
-    'X-Trace-Id': traceId(),
-    'X-Service': 'invoice-pipeline',
-  },
-});
-```
-
-## Custom fetch
-
-Inject a mock or alternative HTTP client for testing:
-
-```ts
-import { fetch as undiciFetch } from 'undici';
-new EigenpalClient({ fetch: undiciFetch });
-```
-
-## TypeScript runtime
-
-The package ships TypeScript source (`./src/index.ts` is the entry point). You will need a TypeScript-aware runtime: Bun, Deno, Node + `ts-node` / `tsx`, Next.js, Vite, Webpack with `ts-loader`, or any modern bundler. Plain `node ./script.js` will not load it. The package ships TS-first so the source stays debuggable end-to-end.
+Every request carries `X-Eigenpal-Sdk`, `X-Eigenpal-Sdk-Version`, `X-Eigenpal-Sdk-Runtime` and `X-Eigenpal-Sdk-Os`, and a `User-Agent` with the same facts. Override them with `defaultHeaders`.

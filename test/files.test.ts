@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Readable } from 'node:stream';
-import { EigenpalClient, toFile } from '../src';
+import { EigenPalClient, toFile } from '../src';
 import { isNodeReadableStream } from '../src/lib/fetch-body';
 import {
   partIsAuthoritativelyComplete,
@@ -93,7 +93,7 @@ async function captureRequest(): Promise<{
         maxFileSizeBytes: 100 * 1024 * 1024,
       });
     }
-    return new Response(JSON.stringify({ id: 'exec_abc', type: 'workflow', finished: false }), {
+    return new Response(JSON.stringify({ id: 'exec_abc', kind: 'workflow', state: 'succeeded' }), {
       status: 201,
       headers: { 'content-type': 'application/json' },
     });
@@ -139,7 +139,7 @@ describe('multipart file upload', () => {
         const request = input instanceof Request ? input : new Request(input.toString());
         if (request.url.endsWith('/v1/files/uploads')) {
           return Response.json({
-            transport: 'presigned-put',
+            transport: 'presigned_put',
             uploadId: 'fup_1',
             fileId: 'file_1',
             url: 'https://storage.example/pending',
@@ -163,7 +163,7 @@ describe('multipart file upload', () => {
         }
         throw new Error(`Unexpected API request: ${request.url}`);
       }) as typeof fetch;
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         fetch: apiFetch,
@@ -189,7 +189,7 @@ describe('multipart file upload', () => {
     let abortCalled = false;
     let abortSignal: AbortSignal | undefined;
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -197,7 +197,7 @@ describe('multipart file upload', () => {
           const request = input instanceof Request ? input : new Request(input.toString());
           if (request.url.endsWith('/v1/files/uploads')) {
             return Response.json({
-              transport: 'presigned-put',
+              transport: 'presigned_put',
               uploadId: 'fup_failed_put',
               fileId: 'file_failed_put',
               url: 'https://storage.example/pending',
@@ -237,7 +237,7 @@ describe('multipart file upload', () => {
     const controller = new AbortController();
     let abortCalled = false;
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -245,7 +245,7 @@ describe('multipart file upload', () => {
           const request = input instanceof Request ? input : new Request(input.toString());
           if (request.url.endsWith('/v1/files/uploads')) {
             return Response.json({
-              transport: 'presigned-put',
+              transport: 'presigned_put',
               uploadId: 'fup_lost_complete',
               fileId: 'file_lost_complete',
               url: 'https://storage.example/pending',
@@ -281,7 +281,7 @@ describe('multipart file upload', () => {
 
   test('client.files.upload sends raw multipart form data', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -299,34 +299,9 @@ describe('multipart file upload', () => {
     expect(captured[1]?.body).not.toContain('[object FormData]');
   });
 
-  test('client.automations.dataset.import sends raw multipart form data', async () => {
-    const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
-      apiKey: 'eg_test',
-      baseUrl: 'http://localhost:3000',
-      fetch,
-      maxRetries: 0,
-    });
-
-    await client.automations.dataset.import(
-      'workflows.extract-invoice',
-      new File(['zip'], 'dataset.zip', { type: 'application/zip' }),
-      { mode: 'replace' }
-    );
-
-    expect(captured[0]?.method).toBe('POST');
-    expect(captured[0]?.url).toContain('/v1/automations/workflows.extract-invoice/dataset/import');
-    expect(captured[0]?.contentType).toMatch(/^multipart\/form-data; boundary=/);
-    expect(captured[0]?.body).toContain('name="file"');
-    expect(captured[0]?.body).toContain('filename="dataset.zip"');
-    expect(captured[0]?.body).toContain('name="mode"');
-    expect(captured[0]?.body).toContain('replace');
-    expect(captured[0]?.body).not.toContain('[object FormData]');
-  });
-
   test('Blob input switches to multipart/form-data', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -335,7 +310,7 @@ describe('multipart file upload', () => {
 
     const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'application/pdf' });
     await client.run(
-      'workflows.wf_xyz',
+      'invoice',
       { contract_document: blob, language: 'en' },
       { metadata: { requestId: 'req_1' }, tags: ['req_1', 'batch'] }
     );
@@ -351,15 +326,16 @@ describe('multipart file upload', () => {
     expect(captured[0]?.body).toContain('name="tags"');
     expect(captured[0]?.body).toContain('["req_1","batch"]');
     expect(captured[0]?.body).toContain('"requestId":"req_1"');
-    expect(captured[0]?.body).toContain('target');
-    expect(captured[0]?.body).toContain('workflows.wf_xyz');
+    expect(captured[0]?.body).toContain('name="automation"');
+    expect(captured[0]?.body).not.toContain('name="target"');
+    expect(captured[0]?.body).toContain('name="wait"');
     expect(captured[0]?.url).toContain('/v1/runs');
     expect(captured[0]?.url).not.toContain('%40');
   });
 
   test('File input preserves filename', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -369,7 +345,7 @@ describe('multipart file upload', () => {
     const file = new File([new Uint8Array([1, 2, 3])], 'invoice.pdf', {
       type: 'application/pdf',
     });
-    await client.run('workflows.wf_xyz', { invoice: file });
+    await client.run('invoice', { invoice: file });
 
     expect(captured[0]?.contentType).toMatch(/^multipart\/form-data/);
     expect(captured[0]?.body).toContain('filename="invoice.pdf"');
@@ -377,7 +353,7 @@ describe('multipart file upload', () => {
 
   test('explicit FileDescriptor works with raw bytes', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -385,7 +361,7 @@ describe('multipart file upload', () => {
     });
 
     const buffer = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // %PDF
-    await client.run('workflows.wf_xyz', {
+    await client.run('invoice', {
       contract: {
         content: buffer,
         filename: 'contract.pdf',
@@ -400,25 +376,47 @@ describe('multipart file upload', () => {
 
   test('no files → JSON body, no multipart switch', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
       maxRetries: 0,
     });
 
-    await client.run('workflows.wf_xyz', { language: 'en' });
+    await client.run('invoice', { language: 'en' });
 
     expect(captured[0]?.contentType).toBe('application/json');
     expect(JSON.parse(captured[0]?.body ?? '{}')).toEqual({
-      target: 'workflows.wf_xyz',
+      automation: 'invoice',
+      wait: 30,
       input: { language: 'en' },
+    });
+  });
+
+  test('a run address goes in the body, and `wait: false` asks the server for no hold', async () => {
+    const { fetch, captured } = await captureRequest();
+    const client = new EigenPalClient({
+      apiKey: 'eg_test',
+      baseUrl: 'http://localhost:3000',
+      project: 'default-project',
+      fetch,
+      maxRetries: 0,
+    });
+
+    await client.run('finance/invoice@^1.4', {}, { wait: false });
+
+    expect(new URL(captured[0]!.url).search).toBe('');
+    expect(JSON.parse(captured[0]?.body ?? '{}')).toEqual({
+      project: 'finance',
+      automation: 'invoice',
+      version: '^1.4',
+      input: {},
     });
   });
 
   test('Node readable stream uploads as multipart with the filename from its path', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -428,7 +426,7 @@ describe('multipart file upload', () => {
     // A `fs.createReadStream`-shaped value: async-iterable readable + `path`.
     const stream = Readable.from([new Uint8Array([0x25, 0x50, 0x44, 0x46])]);
     (stream as unknown as { path: string }).path = '/tmp/uploads/contract.pdf';
-    await client.run('workflows.wf_xyz', { contract_document: stream });
+    await client.run('invoice', { contract_document: stream });
 
     expect(captured[0]?.contentType).toMatch(/^multipart\/form-data/);
     // Filename is the basename of the stream's path.
@@ -438,14 +436,14 @@ describe('multipart file upload', () => {
 
   test('toFile attaches a filename + inferred MIME type to raw bytes', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
       maxRetries: 0,
     });
 
-    await client.run('workflows.wf_xyz', {
+    await client.run('invoice', {
       contract: toFile(new Uint8Array([0x25, 0x50, 0x44, 0x46]), 'contract.pdf'),
     });
 
@@ -457,7 +455,7 @@ describe('multipart file upload', () => {
 
   test('multiple files all appear in the form data', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -466,32 +464,28 @@ describe('multipart file upload', () => {
 
     const a = new File([new Uint8Array([1])], 'a.pdf', { type: 'application/pdf' });
     const b = new File([new Uint8Array([2])], 'b.pdf', { type: 'application/pdf' });
-    await client.run('workflows.wf_xyz', { primary: a, secondary: b });
+    await client.run('invoice', { primary: a, secondary: b });
 
     expect(captured[0]?.body).toContain('filename="a.pdf"');
     expect(captured[0]?.body).toContain('filename="b.pdf"');
   });
 
-  test('createUpload sends a reusable idempotencyKey', async () => {
+  test('files.upload passes a given idempotencyKey', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
       maxRetries: 0,
     });
 
-    await client.files.createUpload({
-      filename: 'input.txt',
-      contentType: 'text/plain',
-      size: 5,
+    await client.files.upload(new File(['hello'], 'input.txt', { type: 'text/plain' }), {
       idempotencyKey: 'idem_fixed_1',
     });
 
     expect(captured[0]?.url).toContain('/v1/files/uploads');
     expect(JSON.parse(captured[0]?.body ?? '{}')).toMatchObject({
       filename: 'input.txt',
-      contentType: 'text/plain',
       size: 5,
       idempotencyKey: 'idem_fixed_1',
     });
@@ -499,7 +493,7 @@ describe('multipart file upload', () => {
 
   test('files.upload generates an idempotencyKey for session creation', async () => {
     const { fetch, captured } = await captureRequest();
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -532,7 +526,7 @@ describe('multipart file upload', () => {
           maxFileSizeBytes: 100 * 1024 * 1024,
         });
       }
-      if (req.url.endsWith('/api/v1/files')) {
+      if (req.url.endsWith('/v1/files')) {
         return Response.json({
           id: 'file_large',
           filename: 'big.bin',
@@ -541,32 +535,36 @@ describe('multipart file upload', () => {
           createdAt: '2026-08-04T09:00:00.000Z',
         });
       }
-      return new Response(JSON.stringify({ id: 'exec_abc', type: 'workflow', finished: false }), {
-        status: 201,
-        headers: { 'content-type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({ id: 'exec_abc', kind: 'workflow', state: 'succeeded' }),
+        {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        }
+      );
     };
 
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
       maxRetries: 0,
     });
 
-    await client.run('workflows.wf_xyz', {
+    await client.run('invoice', {
       document: new File([large], 'big.bin', { type: 'application/octet-stream' }),
       language: 'en',
     });
 
     expect(captured.some((req) => req.url.includes('/v1/files/uploads'))).toBe(true);
-    expect(captured.some((req) => req.url.endsWith('/api/v1/files'))).toBe(true);
+    expect(captured.some((req) => req.url.endsWith('/v1/files'))).toBe(true);
     const createReq = captured.find((req) => req.url.endsWith('/v1/files/uploads'));
-    expect(JSON.parse(createReq?.body ?? '{}')).toMatchObject({ purpose: 'run-input' });
+    expect(JSON.parse(createReq?.body ?? '{}')).toMatchObject({ purpose: 'run_input' });
     const runReq = captured.find((req) => req.url.includes('/v1/runs'));
     expect(runReq?.contentType).toBe('application/json');
     expect(JSON.parse(runReq?.body ?? '{}')).toEqual({
-      target: 'workflows.wf_xyz',
+      automation: 'invoice',
+      wait: 30,
       input: {
         document: { $fileId: 'file_large' },
         language: 'en',
@@ -585,14 +583,18 @@ describe('multipart file upload', () => {
         body: req.body ? await req.text() : '',
       });
       return new Response(
-        JSON.stringify({ id: 'exec_multipart', type: 'workflow', finished: false }),
+        JSON.stringify({
+          id: 'exec_multipart',
+          kind: 'workflow',
+          state: 'succeeded',
+        }),
         {
           status: 201,
           headers: { 'content-type': 'application/json' },
         }
       );
     };
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -600,7 +602,7 @@ describe('multipart file upload', () => {
       multipartMaxBytes: null,
     });
 
-    await client.run('workflows.wf_xyz', {
+    await client.run('invoice', {
       document: new File([new Uint8Array(5 * 1024 * 1024)], 'big.bin'),
     });
 
@@ -636,7 +638,7 @@ describe('multipart file upload', () => {
       });
     };
 
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
@@ -678,20 +680,23 @@ describe('multipart file upload', () => {
           createdAt: '2026-08-04T09:00:00.000Z',
         });
       }
-      return new Response(JSON.stringify({ id: 'exec_abc', type: 'workflow', finished: false }), {
-        status: 201,
-        headers: { 'content-type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({ id: 'exec_abc', kind: 'workflow', state: 'succeeded' }),
+        {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        }
+      );
     };
 
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       fetch,
       maxRetries: 0,
     });
 
-    await client.run('workflows.wf_xyz', {
+    await client.run('invoice', {
       primary: new File([threeMiB], 'primary.bin', { type: 'application/octet-stream' }),
       secondary: new File([threeMiB], 'secondary.bin', { type: 'application/octet-stream' }),
       language: 'en',
@@ -723,7 +728,7 @@ describe('multipart file upload', () => {
 
   test('files.download accepts normal file MIME types as binary', async () => {
     const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       maxRetries: 0,
@@ -740,7 +745,7 @@ describe('multipart file upload', () => {
   });
 
   test('files.download still rejects HTML from a misconfigured API host', async () => {
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       maxRetries: 0,
@@ -765,7 +770,7 @@ describe('multipart file upload', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mockStoragePartPut(storage);
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -774,7 +779,7 @@ describe('multipart file upload', () => {
           const url = request.url;
           if (url.endsWith('/v1/files/uploads') && request.method === 'POST') {
             return Response.json({
-              transport: 'presigned-multipart',
+              transport: 'presigned_multipart',
               uploadId: 'fup_mpu',
               fileId: 'file_mpu',
               partSizeBytes: 5,
@@ -847,7 +852,7 @@ describe('multipart file upload', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mockStoragePartPut(storage);
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -856,7 +861,7 @@ describe('multipart file upload', () => {
           const url = request.url;
           if (url.endsWith('/v1/files/uploads')) {
             return Response.json({
-              transport: 'presigned-multipart',
+              transport: 'presigned_multipart',
               uploadId: 'fup_path',
               fileId: 'file_path',
               partSizeBytes: 5,
@@ -904,7 +909,7 @@ describe('multipart file upload', () => {
 
   test('rejects a one-shot stream that cannot be multipart-resumed', async () => {
     const { Readable } = await import('node:stream');
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       maxRetries: 0,
@@ -926,7 +931,7 @@ describe('multipart file upload', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mockStoragePartPut(storage);
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -935,7 +940,7 @@ describe('multipart file upload', () => {
           const url = request.url;
           if (url.endsWith('/v1/files/uploads') && request.method === 'POST') {
             return Response.json({
-              transport: 'presigned-multipart',
+              transport: 'presigned_multipart',
               uploadId: 'fup_complete_fail',
               fileId: 'file_complete_fail',
               partSizeBytes: 4,
@@ -998,7 +1003,7 @@ describe('multipart file upload', () => {
     }) as typeof fetch;
     let abortCalled = false;
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -1007,7 +1012,7 @@ describe('multipart file upload', () => {
           const url = request.url;
           if (url.endsWith('/v1/files/uploads') && request.method === 'POST') {
             return Response.json({
-              transport: 'presigned-multipart',
+              transport: 'presigned_multipart',
               uploadId: 'fup_part_fail',
               fileId: 'file_part_fail',
               partSizeBytes: 4,
@@ -1054,7 +1059,7 @@ describe('multipart file upload', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mockStoragePartPut(storage);
     try {
-      const client = new EigenpalClient({
+      const client = new EigenPalClient({
         apiKey: 'eg_test',
         baseUrl: 'http://localhost:3000',
         maxRetries: 0,
@@ -1063,7 +1068,7 @@ describe('multipart file upload', () => {
           const url = request.url;
           if (url.endsWith('/v1/files/uploads')) {
             return Response.json({
-              transport: 'presigned-multipart',
+              transport: 'presigned_multipart',
               uploadId: 'fup_nosize',
               fileId: 'file_nosize',
               partSizeBytes: 4,
@@ -1106,7 +1111,7 @@ describe('multipart file upload', () => {
 
   test('http-chunked PUTs sequential slices then completes', async () => {
     const chunkPuts: number[] = [];
-    const client = new EigenpalClient({
+    const client = new EigenPalClient({
       apiKey: 'eg_test',
       baseUrl: 'http://localhost:3000',
       maxRetries: 0,
@@ -1115,7 +1120,7 @@ describe('multipart file upload', () => {
         const url = request.url;
         if (url.endsWith('/v1/files/uploads') && request.method === 'POST') {
           return Response.json({
-            transport: 'http-chunked',
+            transport: 'http_chunked',
             uploadId: 'fup_chunk',
             fileId: 'file_chunk',
             chunkSizeBytes: 5,
@@ -1145,5 +1150,33 @@ describe('multipart file upload', () => {
     const result = await client.files.upload(new File(['abcdefghijkl'], 'notes.txt'));
     expect(result.id).toBe('file_chunk');
     expect(chunkPuts).toEqual([0, 1, 2]);
+  });
+});
+
+describe('request timeout', () => {
+  test('a caller abort signal does not switch the request timeout off', async () => {
+    // A server that never answers until the request is aborted.
+    const hang = ((input: Request) =>
+      new Promise((_, reject) =>
+        input.signal.addEventListener('abort', () => reject(input.signal.reason))
+      )) as unknown as typeof globalThis.fetch;
+    const client = new EigenPalClient({
+      apiKey: 'test',
+      baseUrl: 'https://api.example',
+      timeoutMs: 50,
+      maxRetries: 0,
+      fetch: hang,
+    });
+    const caller = new AbortController();
+    const started = Date.now();
+    await expect(
+      client.api('GET', '/v1/projects', { signal: caller.signal })
+    ).rejects.toMatchObject({ name: 'EigenPalTimeoutError' });
+    expect(Date.now() - started).toBeLessThan(2000);
+    // The caller's own abort still aborts, and is not reported as a timeout.
+    const mine = new AbortController();
+    const pending = client.api('GET', '/v1/projects', { signal: mine.signal });
+    mine.abort(new Error('stop'));
+    await expect(pending).rejects.toThrow('stop');
   });
 });
