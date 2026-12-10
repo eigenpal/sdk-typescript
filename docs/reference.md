@@ -17,6 +17,9 @@ Every method is named after the CLI command it mirrors and calls the same route.
 - [`client.routes`](#clientroutes)
 - [`client.runs`](#clientruns)
 - [`client.variables`](#clientvariables)
+- [`client.webhooks`](#clientwebhooks)
+- [`client.webhooks.signingSecret`](#clientwebhookssigningSecret)
+- [`client.webhooks.verifyToken`](#clientwebhooksverifyToken)
 
 ## client
 
@@ -590,3 +593,68 @@ Delete a variable.
 CLI: `eigenpal variables delete <NAME>` · Route: `DELETE /v1/variables/{name}`
 
 Project: from the client (`project` option to override).
+
+## client.webhooks
+
+### `client.webhooks.get(automation, { ...options })`
+
+Which credentials a workflow's webhook has and who its runs act as. Values are never shown.
+
+CLI: `eigenpal webhooks get <automation>` · Route: `GET /v1/automations/{id}/webhook`
+
+### `client.webhooks.rotate(automation, { ...options })`
+
+Create the secret URL or bearer secret of a webhook, or replace it. The new value is printed once.
+
+CLI: `eigenpal webhooks rotate <automation>` · Route: `POST /v1/automations/{id}/webhook`
+
+| Option | Required | Description                                                                                                                 |
+| ------ | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `kind` | yes      | `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. |
+
+### `client.webhooks.revoke(automation, { ...options })`
+
+Revoke the secret URL, the bearer secret, or both (without --kind).
+
+CLI: `eigenpal webhooks revoke <automation>` · Route: `DELETE /v1/automations/{id}/webhook`
+
+| Option | Required | Description                                                 |
+| ------ | -------- | ----------------------------------------------------------- |
+| `kind` |          | Only this credential (`url` or `bearer`); without it, both. |
+
+## client.webhooks.signingSecret
+
+### `client.webhooks.signingSecret.set(automation, { ...options })`
+
+Store the sender's signing secret (from @file or stdin, never the command line). It is never shown again.
+
+CLI: `eigenpal webhooks signing-secret set <automation> [@file|-]` · Route: `PUT /v1/automations/{id}/webhook/signing-secret`
+
+| Option         | Required | Description                                                                            |
+| -------------- | -------- | -------------------------------------------------------------------------------------- |
+| `secret`       | yes      | The signing secret exactly as the sender shows it (16 characters or more).             |
+| `graceSeconds` |          | How long the replaced secret keeps verifying, in seconds (0 to 604800). Default 86400. |
+
+### `client.webhooks.signingSecret.clear(automation, { ...options })`
+
+Clear the signing secret. Signed requests fail until a new one is set.
+
+CLI: `eigenpal webhooks signing-secret clear <automation>` · Route: `DELETE /v1/automations/{id}/webhook/signing-secret`
+
+## client.webhooks.verifyToken
+
+### `client.webhooks.verifyToken.set(automation, { ...options })`
+
+Store the verify token a query handshake must present (Meta hub.verify_token), from @file or stdin.
+
+CLI: `eigenpal webhooks verify-token set <automation> [@file|-]` · Route: `PUT /v1/automations/{id}/webhook/verify-token`
+
+| Option  | Required | Description                                                                    |
+| ------- | -------- | ------------------------------------------------------------------------------ |
+| `token` | yes      | The verify token the sender presents in its handshake (Meta hub.verify_token). |
+
+### `client.webhooks.verifyToken.clear(automation, { ...options })`
+
+Clear the verify token. Handshakes that need it fail until a new one is set.
+
+CLI: `eigenpal webhooks verify-token clear <automation>` · Route: `DELETE /v1/automations/{id}/webhook/verify-token`

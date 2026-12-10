@@ -33,6 +33,7 @@ import type {
   FilesDeleteOptions,
   FilesDownloadOptions,
   FilesGetOptions,
+  IssuedWebhookCredential,
   ModelList,
   ModelsListOptions,
   Project,
@@ -80,6 +81,15 @@ import type {
   VariableSetResponse,
   VariablesListOptions,
   VariablesSetOptions,
+  WebhookCredentials,
+  WebhookCredentialStatus,
+  WebhooksGetOptions,
+  WebhooksRevokeOptions,
+  WebhooksRotateOptions,
+  WebhooksSigningSecretClearOptions,
+  WebhooksSigningSecretSetOptions,
+  WebhooksVerifyTokenClearOptions,
+  WebhooksVerifyTokenSetOptions,
 } from './types.gen.js';
 /** The hand-written classes that fill the custom methods. */
 export interface ResourceImpls {
@@ -761,6 +771,140 @@ export class VariablesResource {
   }
 }
 
+export class WebhooksSigningSecretResource {
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    void impls;
+  }
+
+  /**
+   * Store the sender's signing secret (from @file or stdin, never the command line). It is never shown again.
+   *
+   * CLI: `eigenpal webhooks signing-secret set <automation> [@file|-]` · Route: `PUT /v1/automations/{id}/webhook/signing-secret`
+   */
+  set(
+    automation: string,
+    options: WebhooksSigningSecretSetOptions
+  ): Promise<WebhookCredentialStatus> {
+    return this.core.request<WebhookCredentialStatus>('automations.webhook.signingSecret.set', {
+      path: { id: automation },
+      body: { secret: options.secret, graceSeconds: options.graceSeconds },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Clear the signing secret. Signed requests fail until a new one is set.
+   *
+   * CLI: `eigenpal webhooks signing-secret clear <automation>` · Route: `DELETE /v1/automations/{id}/webhook/signing-secret`
+   */
+  clear(
+    automation: string,
+    options: WebhooksSigningSecretClearOptions = {}
+  ): Promise<WebhookCredentialStatus> {
+    return this.core.request<WebhookCredentialStatus>('automations.webhook.signingSecret.clear', {
+      path: { id: automation },
+      signal: options.signal,
+    });
+  }
+}
+
+export class WebhooksVerifyTokenResource {
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    void impls;
+  }
+
+  /**
+   * Store the verify token a query handshake must present (Meta hub.verify_token), from @file or stdin.
+   *
+   * CLI: `eigenpal webhooks verify-token set <automation> [@file|-]` · Route: `PUT /v1/automations/{id}/webhook/verify-token`
+   */
+  set(
+    automation: string,
+    options: WebhooksVerifyTokenSetOptions
+  ): Promise<WebhookCredentialStatus> {
+    return this.core.request<WebhookCredentialStatus>('automations.webhook.verifyToken.set', {
+      path: { id: automation },
+      body: { token: options.token },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Clear the verify token. Handshakes that need it fail until a new one is set.
+   *
+   * CLI: `eigenpal webhooks verify-token clear <automation>` · Route: `DELETE /v1/automations/{id}/webhook/verify-token`
+   */
+  clear(
+    automation: string,
+    options: WebhooksVerifyTokenClearOptions = {}
+  ): Promise<WebhookCredentialStatus> {
+    return this.core.request<WebhookCredentialStatus>('automations.webhook.verifyToken.clear', {
+      path: { id: automation },
+      signal: options.signal,
+    });
+  }
+}
+
+export class WebhooksResource {
+  readonly signingSecret: WebhooksSigningSecretResource;
+  readonly verifyToken: WebhooksVerifyTokenResource;
+
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    this.signingSecret = new WebhooksSigningSecretResource(core, impls);
+    this.verifyToken = new WebhooksVerifyTokenResource(core, impls);
+  }
+
+  /**
+   * Which credentials a workflow's webhook has and who its runs act as. Values are never shown.
+   *
+   * CLI: `eigenpal webhooks get <automation>` · Route: `GET /v1/automations/{id}/webhook`
+   */
+  get(automation: string, options: WebhooksGetOptions = {}): Promise<WebhookCredentials> {
+    return this.core.request<WebhookCredentials>('automations.webhook.get', {
+      path: { id: automation },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Create the secret URL or bearer secret of a webhook, or replace it. The new value is printed once.
+   *
+   * CLI: `eigenpal webhooks rotate <automation>` · Route: `POST /v1/automations/{id}/webhook`
+   */
+  rotate(automation: string, options: WebhooksRotateOptions): Promise<IssuedWebhookCredential> {
+    return this.core.request<IssuedWebhookCredential>('automations.webhook.rotate', {
+      path: { id: automation },
+      body: { kind: options.kind },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Revoke the secret URL, the bearer secret, or both (without --kind).
+   *
+   * CLI: `eigenpal webhooks revoke <automation>` · Route: `DELETE /v1/automations/{id}/webhook`
+   */
+  revoke(
+    automation: string,
+    options: WebhooksRevokeOptions = {}
+  ): Promise<WebhookCredentialStatus> {
+    return this.core.request<WebhookCredentialStatus>('automations.webhook.revoke', {
+      path: { id: automation },
+      query: { kind: options.kind },
+      signal: options.signal,
+    });
+  }
+}
+
 export class ModelsResource {
   constructor(
     protected readonly core: Core,
@@ -986,6 +1130,7 @@ export abstract class EigenPalClientBase {
   readonly datasets: DatasetsResource;
   readonly reviews: ReviewsResource;
   readonly variables: VariablesResource;
+  readonly webhooks: WebhooksResource;
   readonly models: ModelsResource;
   readonly emailServers: EmailServers;
   readonly routes: RoutesResource;
@@ -1003,6 +1148,7 @@ export abstract class EigenPalClientBase {
     this.datasets = new DatasetsResource(core, impls);
     this.reviews = new ReviewsResource(core, impls);
     this.variables = new VariablesResource(core, impls);
+    this.webhooks = new WebhooksResource(core, impls);
     this.models = new ModelsResource(core, impls);
     this.emailServers = new impls.EmailServersResource(core, impls);
     this.routes = new RoutesResource(core, impls);

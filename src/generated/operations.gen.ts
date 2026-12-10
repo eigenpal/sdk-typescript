@@ -54,6 +54,25 @@ export const OPERATIONS = {
   'automations.experiments.list': { method: 'GET', path: '/v1/automations/{id}/experiments' },
   'automations.get': { method: 'GET', path: '/v1/automations/{id}' },
   'automations.list': { method: 'GET', path: '/v1/automations' },
+  'automations.webhook.get': { method: 'GET', path: '/v1/automations/{id}/webhook' },
+  'automations.webhook.revoke': { method: 'DELETE', path: '/v1/automations/{id}/webhook' },
+  'automations.webhook.rotate': { method: 'POST', path: '/v1/automations/{id}/webhook' },
+  'automations.webhook.signingSecret.clear': {
+    method: 'DELETE',
+    path: '/v1/automations/{id}/webhook/signing-secret',
+  },
+  'automations.webhook.signingSecret.set': {
+    method: 'PUT',
+    path: '/v1/automations/{id}/webhook/signing-secret',
+  },
+  'automations.webhook.verifyToken.clear': {
+    method: 'DELETE',
+    path: '/v1/automations/{id}/webhook/verify-token',
+  },
+  'automations.webhook.verifyToken.set': {
+    method: 'PUT',
+    path: '/v1/automations/{id}/webhook/verify-token',
+  },
   'datasetReviewRequests.list': { method: 'GET', path: '/v1/dataset-review-requests' },
   'emailServers.create': { method: 'POST', path: '/v1/email-servers' },
   'emailServers.delete': { method: 'DELETE', path: '/v1/email-servers/{id}' },

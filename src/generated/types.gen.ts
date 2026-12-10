@@ -1055,6 +1055,17 @@ export type HttpChunkedFileUploadSession = {
   maxFileSizeBytes: number;
 };
 
+export type IssuedWebhookCredential = {
+  /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
+  kind: 'bearer' | 'url';
+  /** The secret URL token (kind `url`). */
+  token?: string;
+  /** Where senders POST (kind `url`): `/api/hooks/<token>`. */
+  path?: string;
+  /** The bearer secret (kind `bearer`). */
+  secret?: string;
+};
+
 export type ModelList = {
   data: PublicModel[];
   /** Pass it as `cursor` to read the next page. Null on the last page. */
@@ -2110,6 +2121,11 @@ export type ReviewTaskDetail = {
   parsedDocument?: Record<string, unknown>;
 };
 
+export type RotateWebhookCredentialRequest = {
+  /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
+  kind: 'bearer' | 'url';
+};
+
 export type Run = {
   id: string;
   kind: 'workflow' | 'agent';
@@ -2643,6 +2659,8 @@ export type RunTiming = {
   sandboxWaitMs: number;
   /** True while the run is back in the queue for a code sandbox; its status stays `running`. */
   waitingForSandbox: boolean;
+  /** True while the run is `queued` and no worker is running to pick it up, for example while EigenPal is being updated. It stays queued and starts when a worker is back. */
+  waitingForWorker: boolean;
   /** Of the time since `startedAt`, how long people held the run at a review (the open review included). Not part of `durationMs`; 0 when no review held it. */
   reviewWaitMs: number;
   /** While a person holds the run at a review: since when (its oldest open review). Null otherwise. */
@@ -2714,6 +2732,18 @@ export type RunUsage = {
     };
     creditsCharged: number;
   };
+};
+
+export type SetWebhookSigningSecretRequest = {
+  /** The signing secret exactly as the sender shows it (16 characters or more). */
+  secret: string;
+  /** How long the replaced secret keeps verifying, in seconds (0 to 604800). Default 86400. */
+  graceSeconds?: number;
+};
+
+export type SetWebhookVerifyTokenRequest = {
+  /** The verify token the sender presents in its handshake (Meta hub.verify_token). */
+  token: string;
 };
 
 export type TestEmailServerResponse =
@@ -2789,6 +2819,38 @@ export type VariableSetResponse = {
   created: boolean;
   /** Something changed (false when it was already so). */
   changed: boolean;
+};
+
+export type WebhookCredentials = {
+  /** A bearer secret exists. */
+  bearer: boolean;
+  /** A secret URL exists. */
+  url: boolean;
+  /** A signing secret is stored. */
+  signingSecret: boolean;
+  /** Until when the replaced signing secret still verifies, or null. */
+  previousSigningSecretExpiresAt: string | null;
+  /** A verify token for query handshakes is set. */
+  verifyToken: boolean;
+  /** Who runs act as: the person or service account that last created, rotated or set a credential. */
+  ownerId: string | null;
+  /** A secret URL, bearer secret or signing secret exists. */
+  configured: boolean;
+};
+
+export type WebhookCredentialStatus = {
+  /** A bearer secret exists. */
+  bearer: boolean;
+  /** A secret URL exists. */
+  url: boolean;
+  /** A signing secret is stored. */
+  signingSecret: boolean;
+  /** Until when the replaced signing secret still verifies, or null. */
+  previousSigningSecretExpiresAt: string | null;
+  /** A verify token for query handshakes is set. */
+  verifyToken: boolean;
+  /** Who runs act as: the person or service account that last created, rotated or set a credential. */
+  ownerId: string | null;
 };
 
 export type WorkflowEvaluatorConfig = {
@@ -3060,6 +3122,44 @@ export interface VariablesSetOptions {
 export interface VariablesDeleteOptions {
   /** Project slug or id; defaults to the client project. */
   project?: string;
+  signal?: AbortSignal;
+}
+
+export interface WebhooksGetOptions {
+  signal?: AbortSignal;
+}
+
+export interface WebhooksRotateOptions {
+  /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
+  kind: 'bearer' | 'url';
+  signal?: AbortSignal;
+}
+
+export interface WebhooksRevokeOptions {
+  /** Only this credential (`url` or `bearer`); without it, both. */
+  kind?: 'bearer' | 'url';
+  signal?: AbortSignal;
+}
+
+export interface WebhooksSigningSecretSetOptions {
+  /** The signing secret exactly as the sender shows it (16 characters or more). */
+  secret: string;
+  /** How long the replaced secret keeps verifying, in seconds (0 to 604800). Default 86400. */
+  graceSeconds?: number;
+  signal?: AbortSignal;
+}
+
+export interface WebhooksSigningSecretClearOptions {
+  signal?: AbortSignal;
+}
+
+export interface WebhooksVerifyTokenSetOptions {
+  /** The verify token the sender presents in its handshake (Meta hub.verify_token). */
+  token: string;
+  signal?: AbortSignal;
+}
+
+export interface WebhooksVerifyTokenClearOptions {
   signal?: AbortSignal;
 }
 

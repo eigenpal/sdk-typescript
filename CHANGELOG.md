@@ -1,5 +1,12 @@
 # @eigenpal/sdk
 
+## 1.0.3
+
+### Patch Changes
+
+- 1ffe49e: Run timing types include `waitingForWorker`.
+- 8afeccf: `client.webhooks` (`get`, `rotate`, `revoke`, `signingSecret.set|clear`, `verifyToken.set|clear`) manages the credentials of a workflow's webhook trigger.
+
 ## 1.0.0
 
 ### Major Changes
