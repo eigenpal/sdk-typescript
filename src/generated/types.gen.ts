@@ -2287,7 +2287,7 @@ export type RunComparison = {
 export type RunDebug = {
   /** Execution phase timeline and structured failure. */
   observability: ExecutionObservability | null;
-  /** Workflow trace id for span lookup (workflow runs only). */
+  /** Trace id of the run, for span lookup (`GET /api/spans?traceId=`). Null on agent runs from before agent spans were recorded. */
   traceId?: string | null;
 };
 
