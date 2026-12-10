@@ -1,5 +1,11 @@
 # @eigenpal/sdk
 
+## 1.0.4
+
+### Patch Changes
+
+- 11eec2a: Project status types: a problem's `source` can be `live`, for a workflow or agent the live build holds that did not go live.
+
 ## 1.0.3
 
 ### Patch Changes

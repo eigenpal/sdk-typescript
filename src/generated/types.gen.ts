@@ -1611,8 +1611,8 @@ export type ProjectStatus = {
         message: string;
         file: string | null;
         line: number | null;
-        /** A compile error of the latest build, an eval suite that does not load, or a dataset error. */
-        source: 'build' | 'evals' | 'dataset';
+        /** A compile error of the latest build, an eval suite that does not load, a dataset error, or live: the live build holds the automation but it did not go live here. */
+        source: 'build' | 'evals' | 'dataset' | 'live';
         /** The automation the problem belongs to; null for a problem of the project as a whole. */
         automation: {
           kind: 'workflow' | 'agent';
