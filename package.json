@@ -1,6 +1,6 @@
 {
   "name": "@eigenpal/sdk",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "Official TypeScript SDK for the EigenPal API",
   "type": "module",
   "engines": {
