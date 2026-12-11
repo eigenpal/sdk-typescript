@@ -2788,7 +2788,7 @@ export type VariableSetBody = {
   project?: string | null;
   /** The value. For a secret it is stored encrypted and never returned. Send it in the body, never in a URL. Required to create a variable; a replace without it keeps the value (to change only the description or availableToDrafts). */
   value?: string;
-  /** Store it as a secret. Default false for a new variable; kept on a replace. */
+  /** Store it as a secret: encrypted, never returned, masked in run records. Send it on every create: true for a token, key, password or other credential, false for a plain value anyone who can see workflows can read. A create without it is stored plain, as before, and the response carries a `secret_choice_missing` warning. A replace keeps it when absent; true on a plain variable converts it to a secret in place (same name and scope, so references keep working). */
   secret?: boolean;
   /** Default string for a new variable; kept on a replace. Secrets are strings. */
   type?: 'string' | 'number' | 'boolean';
@@ -2819,6 +2819,12 @@ export type VariableSetResponse = {
   created: boolean;
   /** Something changed (false when it was already so). */
   changed: boolean;
+  /** Advice about this write; empty when there is none. */
+  warnings: Array<{
+    /** secret_choice_missing: created without `secret`, so it was stored as a plain variable. Send `secret` on every create. */
+    code: 'secret_choice_missing';
+    message: string;
+  }>;
 };
 
 export type WebhookCredentials = {
@@ -3107,7 +3113,7 @@ export interface VariablesListOptions {
 export interface VariablesSetOptions {
   /** The value. For a secret it is stored encrypted and never returned. Send it in the body, never in a URL. Required to create a variable; a replace without it keeps the value (to change only the description or availableToDrafts). */
   value?: string;
-  /** Store it as a secret. Default false for a new variable; kept on a replace. */
+  /** Store it as a secret: encrypted, never returned, masked in run records. Send it on every create: true for a token, key, password or other credential, false for a plain value anyone who can see workflows can read. A create without it is stored plain, as before, and the response carries a `secret_choice_missing` warning. A replace keeps it when absent; true on a plain variable converts it to a secret in place (same name and scope, so references keep working). */
   secret?: boolean;
   /** Default string for a new variable; kept on a replace. Secrets are strings. */
   type?: 'string' | 'number' | 'boolean';
