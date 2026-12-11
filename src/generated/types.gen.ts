@@ -1354,7 +1354,7 @@ export type ProjectRelease = {
 };
 
 export type ProjectReleaseCreateBody = {
-  /** patch, minor (default) or major, counted from the newest release; or an exact X.Y.Z higher than every release. The first release of a project is 1.0.0. */
+  /** patch, minor (default) or major, counted from the newest release; or an exact X.Y.Z higher than every release. The first release of a new project is 0.1.0; 1.0.0 usually marks the first version in production. */
   version?: string;
   /** A commit whose build was live here before; default what is live now. A commit that never ran here is refused (409 not_live). */
   ref?: string;
