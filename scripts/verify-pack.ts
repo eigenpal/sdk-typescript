@@ -69,13 +69,23 @@ console.log('ok');
   );
   writeFileSync(
     join(temporary, 'consumer.ts'),
-    `import { EigenPalClient, type Run } from '@eigenpal/sdk';
+    `import { EigenPalClient, type AutomationTriggers, type EmailDelivery, type Run, type RunEmailTrigger } from '@eigenpal/sdk';
 import { DEFAULT_MULTIPART_MAX_BYTES } from '@eigenpal/sdk/upload';
 const client = new EigenPalClient({ apiKey: 'test' });
 export async function main(): Promise<Run['state']> {
   void DEFAULT_MULTIPART_MAX_BYTES;
   const run = await client.runs.get('run_1');
   return run.state;
+}
+export async function inspectMail(id: string): Promise<RunEmailTrigger | undefined> {
+  const automation = await client.automations.get(id, { project: 'finance' });
+  const settings: AutomationTriggers | undefined = automation.settings?.triggers;
+  if (!settings?.email?.aliases.length) return;
+  for await (const alias of client.automations.email.list(automation.id)) {
+    const { data } = await client.automations.email.deliveries(automation.id, alias.id);
+    const delivery: EmailDelivery | undefined = data.find((item) => item.status === 'reply_failed');
+    if (delivery?.runId) return (await client.runs.get(delivery.runId)).trigger.email;
+  }
 }
 `
   );

@@ -100,7 +100,7 @@ export type FileInput =
  * a file path or stream.
  *
  * ```ts
- * await client.run('workflows.extract-invoice', {
+ * await client.run('extract-invoice', {
  *   contract_document: toFile(buffer, 'contract.pdf'),
  * });
  * ```

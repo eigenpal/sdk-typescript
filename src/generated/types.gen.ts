@@ -118,25 +118,97 @@ export type AuthCheckResponse = {
 };
 
 export type AutomationDetail = {
-  /** Implementation id for the automation. Workflow automations use workflow ids; agent automations use agent workflow ids. */
+  /** The automation's id. Treat it as opaque. */
   id: string;
   kind: AutomationKind;
-  /** The automation's name: its folder in the project, what runs and URLs name it by. */
+  /** The automation's name: its folder's name in the project, what runs and URLs name it by. */
   name: string;
-  /** The label people read, or null. */
-  title: string | null;
-  description?: string | null;
-  status?: string;
-  version?: string | null;
-  triggers?: AutomationTriggerState;
-  /** The automation's project id. */
-  projectId?: string | null;
+  description: string | null;
+  /** `active`: the live build has it. `disabled`: live, with `enabled: false` in its code. `archived`: no live build has it. */
+  status: 'active' | 'disabled' | 'archived';
+  /** The release of the project that is live, or null when the live build is not one. */
+  version: string | null;
+  triggers: AutomationTriggerState;
+  /** The project the automation is in. */
+  project: {
+    id: string;
+    slug: string;
+  };
+  /** The folder it is in, as a path in the project. Null at the top level, or when `folderHidden`. */
+  folder: string | null;
+  folderId: string | null;
+  /** The caller was given this automation but cannot open the folder around it. */
+  folderHidden: boolean;
+  /** Top-level steps of a workflow. Null for an agent, which has none. */
+  stepCount: number | null;
+  /** The caller's own level. Null when only an organization role lets them see it. */
+  myAccess: 'viewer' | 'runner' | 'editor' | 'manager' | null;
+  /** Who created it. */
+  createdBy: {
+    id: string;
+    email: string;
+    name: string | null;
+    image: string | null;
+  } | null;
+  /** When it last ran. */
+  lastRunAt: string | null;
   createdAt: string;
-  updatedAt?: string;
-  inputSchema?: Record<string, unknown> | null;
-  outputSchema?: Record<string, unknown> | null;
-  /** The variables it reads, by name: those the steps of an SDK workflow read, or those an agent's shell reads (`env`). */
-  variables?: string[];
+  updatedAt: string;
+  /** A branch or pull request preview, or a CLI draft: it never goes live. */
+  preview: boolean;
+  /** Null when there is no build to read (nothing of it was ever live). */
+  settings: AutomationSettings | null;
+  inputSchema: Record<string, unknown> | null;
+  outputSchema: Record<string, unknown> | null;
+  /** The variables it reads, by name: those a workflow's steps read, or those an agent's shell reads (`env`). */
+  variables: string[];
+};
+
+export type AutomationEmailAddress = {
+  id: string;
+  /** The chosen part, as the code writes it: `invoices`. */
+  address: string;
+  /** What people write to: `invoices+acme@agent.eigenpal.com`. */
+  email: string;
+  /** `*` for anyone, `*@acme.com` for a domain, else exact addresses. Empty: it accepts nobody yet. */
+  allowlist: string[];
+  replyConfig: {
+    on?: 'always' | 'never';
+    mode?: 'sender' | 'all';
+  };
+  requireSenderAuth: boolean;
+  /** False: turned off, so its mail starts nothing. */
+  receives: boolean;
+  lastUsedAt: string | null;
+};
+
+export type AutomationEmailAddressList = {
+  data: AutomationEmailAddress[];
+  nextCursor: null;
+};
+
+export type AutomationEmailTrigger = {
+  enabled?: boolean;
+  aliases: Array<{
+    address: string;
+    allowlist: string[];
+    replyConfig?: {
+      on?: 'always' | 'never';
+      mode?: 'sender' | 'all';
+    };
+    requireSenderAuth?: boolean;
+    enabled?: boolean;
+  }>;
+  /** Input field names mapped to email fields and attachments. */
+  inputMapping?: Record<
+    string,
+    | string
+    | {
+        pointer: string;
+        /** Used when the pointer is missing. */
+        default?: string | number | boolean | null;
+      }
+  >;
 };
 
 export type AutomationKind = 'workflow' | 'agent';
@@ -145,31 +217,235 @@ export type AutomationList = {
   data: AutomationSummary[];
   /** Pass it as `cursor` to read the next page. Null on the last page. */
   nextCursor: string | null;
+  /** Every automation the filters match. */
+  total: number;
+};
+
+export type AutomationSettings = {
+  /** The file that declares it, from the root of the project. */
+  file: string;
+  enabled: boolean;
+  /** The model its runs use, and what decided it. */
+  model: {
+    id: string;
+    source: 'code' | 'project' | 'organization' | 'installation';
+  } | null;
+  reasoningEffort: string | null;
+  limits: {
+    maxTurns: number | null;
+    /** The whole run, in milliseconds. */
+    timeout: number | null;
+    maxCredits: number | null;
+  };
+  /** The timeout of a step that sets none, in milliseconds. Workflows only. */
+  stepTimeout: number | null;
+  /** How often the whole run runs again after a failure another try can help. */
+  retry:
+    | 'automatic'
+    | 'never'
+    | {
+        maxAttempts: number;
+      }
+    | null;
+  /** The retry of a step that is safe to repeat and sets none. Workflows only. */
+  stepRetry:
+    | 'automatic'
+    | 'never'
+    | {
+        maxAttempts: number;
+      }
+    | null;
+  triggers: AutomationTriggers;
 };
 
 export type AutomationSummary = {
-  /** Implementation id for the automation. Workflow automations use workflow ids; agent automations use agent workflow ids. */
+  /** The automation's id. Treat it as opaque. */
   id: string;
   kind: AutomationKind;
-  /** The automation's name: its folder in the project, what runs and URLs name it by. */
+  /** The automation's name: its folder's name in the project, what runs and URLs name it by. */
   name: string;
-  /** The label people read, or null. */
-  title: string | null;
-  description?: string | null;
-  status?: string;
-  version?: string | null;
-  triggers?: AutomationTriggerState;
-  /** The automation's project id. */
-  projectId?: string | null;
+  description: string | null;
+  /** `active`: the live build has it. `disabled`: live, with `enabled: false` in its code. `archived`: no live build has it. */
+  status: 'active' | 'disabled' | 'archived';
+  /** The release of the project that is live, or null when the live build is not one. */
+  version: string | null;
+  triggers: AutomationTriggerState;
+  /** The project the automation is in. */
+  project: {
+    id: string;
+    slug: string;
+  };
+  /** The folder it is in, as a path in the project. Null at the top level, or when `folderHidden`. */
+  folder: string | null;
+  folderId: string | null;
+  /** The caller was given this automation but cannot open the folder around it. */
+  folderHidden: boolean;
+  /** Top-level steps of a workflow. Null for an agent, which has none. */
+  stepCount: number | null;
+  /** The caller's own level. Null when only an organization role lets them see it. */
+  myAccess: 'viewer' | 'runner' | 'editor' | 'manager' | null;
+  /** Who created it. */
+  createdBy: {
+    id: string;
+    email: string;
+    name: string | null;
+    image: string | null;
+  } | null;
+  /** When it last ran. */
+  lastRunAt: string | null;
   createdAt: string;
-  updatedAt?: string;
+  updatedAt: string;
+};
+
+export type AutomationTriggers = {
+  manual: boolean;
+  api: boolean;
+  email?: AutomationEmailTrigger;
+  webhook?: AutomationWebhookTrigger;
 };
 
 export type AutomationTriggerState = {
-  api: boolean;
-  email: boolean;
+  /** Runs started in Studio. */
   manual: boolean;
+  /** Runs started through the API, the SDK or the CLI. */
+  api: boolean;
+  /** Runs started by an email to its address. */
+  email: boolean;
+  /** Runs started by its webhook. */
   webhook: boolean;
+};
+
+export type AutomationWebhookTrigger = {
+  /** Every listed mode must pass. Default ['signature'] when verify is set, else ['bearer']. */
+  auth?: Array<'url' | 'signature' | 'bearer'>;
+  verify?:
+    | 'slack'
+    | 'github'
+    | 'meta'
+    | 'stripe'
+    | 'linear'
+    | 'shopify'
+    | 'standard_webhooks'
+    | 'svix'
+    | 'twilio'
+    | {
+        type: 'hmac';
+        /** Default sha256. */
+        algorithm?: 'sha256' | 'sha1' | 'sha512';
+        /** Header carrying the signature. */
+        header: string;
+        format?: 'plain' | 'stripe' | 'standard_webhooks' | 'twilio';
+        /** Prefix before a plain value, e.g. sha256=. */
+        prefix?: string;
+        /** Signature version key for stripe and standard-webhooks formats. Default v1. */
+        scheme?: string;
+        /** Signature encoding. Default hex. */
+        encoding?: 'hex' | 'base64';
+        /** How the signing secret becomes key bytes. base64 strips a whsec_ prefix. */
+        secretEncoding?: 'utf8' | 'base64';
+        /** What is signed. Default {body}. */
+        signedPayload?: string;
+        /** Header read by the {id} placeholder. */
+        idHeader?: string;
+        /** Where the signed timestamp is. The stripe format reads t= itself. */
+        timestamp?:
+          | {
+              header: string;
+              unit?: 's' | 'ms';
+            }
+          | {
+              pointer: string;
+              unit?: 's' | 'ms';
+            };
+        /** Maximum clock difference for the timestamp. Default 300. */
+        toleranceSeconds?: number;
+      };
+  challenge?:
+    | 'slack'
+    | 'meta'
+    | 'microsoft_graph'
+    | {
+        /** Every pointer must equal its value, e.g. { "/type": "url_verification" }. */
+        when: Record<string, string | number | boolean | null>;
+        respond: {
+          /** The value to echo, e.g. /challenge. */
+          pointer: string;
+          /** Default text. */
+          as?: 'text' | 'json';
+          /** JSON key when as is json. */
+          key?: string;
+        };
+      }
+    | {
+        /** Query parameter to echo as text/plain. */
+        query: string;
+        /** Other query parameters that must have these values. */
+        when?: Record<string, string>;
+        /** Query parameter that must match the verify token stored in Studio. */
+        verifyToken?: string;
+      }
+    | Array<
+        | {
+            /** Every pointer must equal its value, e.g. { "/type": "url_verification" }. */
+            when: Record<string, string | number | boolean | null>;
+            respond: {
+              /** The value to echo, e.g. /challenge. */
+              pointer: string;
+              /** Default text. */
+              as?: 'text' | 'json';
+              /** JSON key when as is json. */
+              key?: string;
+            };
+          }
+        | {
+            /** Query parameter to echo as text/plain. */
+            query: string;
+            /** Other query parameters that must have these values. */
+            when?: Record<string, string>;
+            /** Query parameter that must match the verify token stored in Studio. */
+            verifyToken?: string;
+          }
+      >;
+  /** Delivery id: a body pointer such as /event_id, or { header: "x-github-delivery" }. */
+  dedupe?:
+    | string
+    | {
+        header: string;
+      }
+    | {
+        pointer: string;
+      };
+  /** Conditions on the request payload; events that do not match start no run. A value of exactly {{ env.NAME }} reads a non-secret installation variable. */
+  filter?: Record<
+    string,
+    | string
+    | number
+    | boolean
+    | null
+    | {
+        equals: string | number | boolean | null;
+      }
+    | {
+        in: Array<string | number | boolean | null>;
+      }
+    | {
+        exists: boolean;
+      }
+  >;
+  /** The secret variable that holds the signing secret, written exactly as {{ env.NAME }}. Read per request (the project variable over the organization one). When set, a signing secret pasted in Studio is ignored and runs act as the project webhook service account. */
+  signingSecret?: string;
+  /** Input field names mapped to RFC 6901 JSON pointers in the request body. A missing pointer is refused (422) unless the entry is { pointer, default? }. */
+  inputMapping?: Record<
+    string,
+    | string
+    | {
+        pointer: string;
+        /** Used when the pointer is missing. */
+        default?: string | number | boolean | null;
+      }
+  >;
+  /** run (default): 202 with the run id. empty: an empty 200 for accepted, duplicate and filtered events (Slack slash commands and interactivity). */
+  ack?: 'run' | 'empty';
 };
 
 export type CreatedProject = {
@@ -347,9 +623,7 @@ export type DatasetDraftObjectVerifyBody = {
 };
 
 export type DatasetExample = {
-  /** Stable public example id. Workflow examples use DB ids; agent examples use deterministic name-derived ids. */
-  id: string;
-  /** Human-readable dataset example name. */
+  /** The example's name: its folder under `dataset/`, unique in the automation. */
   name: string;
   /** Automation that owns this example. */
   automationId: string;
@@ -684,9 +958,7 @@ export type DraftDatasetResponse = {
   examples: Array<{
     /** The example folder name. */
     name: string;
-    /** Pass in `examples` of `POST /api/v1/automations/{id}/experiments`. */
-    ref: string;
-    /** The working copy example name. */
+    /** The name of the staged example: pass it in `examples` of `POST /api/v1/automations/{id}/experiments`. */
     example: string;
     /** False when the same content was already there. */
     written: boolean;
@@ -694,6 +966,30 @@ export type DraftDatasetResponse = {
   written: number;
   unchanged: number;
   files: number;
+};
+
+export type EmailDelivery = {
+  id: string;
+  status:
+    | 'received'
+    | 'rejected'
+    | 'launched'
+    | 'cancelled'
+    | 'completed'
+    | 'reply_sent'
+    | 'reply_failed';
+  /** Why the message was rejected or which attachments were skipped on an accepted delivery. */
+  rejectionReason: string | null;
+  from: string;
+  subject: string | null;
+  to: string;
+  runId: string | null;
+  createdAt: string;
+};
+
+export type EmailDeliveryList = {
+  data: EmailDelivery[];
+  nextCursor: null;
 };
 
 export type EmailServer = PublicResendEmailServer | PublicSmtpEmailServer;
@@ -884,7 +1180,7 @@ export type Experiment = {
 };
 
 export type ExperimentCreateBody = {
-  /** Optional dataset example ids to run. Omit to run the full dataset. */
+  /** Dataset examples to run, by name. Omit to run the full dataset. */
   examples?: string[];
   /** Example runs at once. Absent: the server default. */
   concurrency?: number | null;
@@ -901,8 +1197,8 @@ export type ExperimentCreateResponse = {
   runs: Array<{
     /** Run id. */
     id: string;
-    /** Dataset example id. */
-    exampleId: string | null;
+    /** The dataset example, by name. */
+    example: string | null;
   }>;
   /** Number of runs enqueued. */
   total: number;
@@ -952,10 +1248,8 @@ export type ExperimentDetail = {
     state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
     /** Where the run stands, including grading. `pending` covers queued, running and finished runs still waiting for evaluators; `ungraded` means no evaluator verdict will arrive; `cancelled` means the run stopped before it finished (a release merged its pull request mid-eval, or someone cancelled it), so it is not scored and not counted as a failure. */
     outcome: 'pending' | 'passed' | 'failed' | 'errored' | 'ungraded' | 'cancelled';
-    /** Dataset example id for the run. */
-    exampleId: string | null;
-    /** Dataset example name for the run. */
-    exampleName: string | null;
+    /** The dataset example it ran, by name. */
+    example: string | null;
     /** Persisted weighted evaluator score. */
     evalScore: number | null;
     /** Persisted aggregate evaluator verdict. */
@@ -1455,7 +1749,7 @@ export type ProjectRollback = {
     digest: string | null;
   };
   changed: string[];
-  /** What a rollback leaves as it is: workflows only the current build added are not archived. */
+  /** A rollback archives workflows and agents added after the target build. Runs in progress keep their original build. */
   note: string;
   /** The release rolled back to (`to`), if any. */
   release: string | null;
@@ -2131,11 +2425,11 @@ export type Run = {
   kind: 'workflow' | 'agent';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
-  /** Name of the automation that ran. */
+  /** Name of the automation that ran (its id works wherever a name does). */
   automation: string | null;
   /** What ran: `live` (a build of the branch the project tracks), `draft` (a CLI draft or its eval) or `preview` (a branch or pull request preview, its PR check included). An agent or sub-workflow a run invoked takes the source of that run. */
   source: 'live' | 'draft' | 'preview';
-  /** Release number that ran. When the source that ran is no release (a draft, a branch or a build made live without one), an agent run carries the version it asked for and a workflow run null. `commit` then says what ran. */
+  /** Release number that ran. Null when what ran is no release (a draft, a branch, or a build that went live without one): `commit` then says what ran, and `requested` what was asked for. */
   version: string | null;
   /** Source commit that ran; null when none is recorded. */
   commit: string | null;
@@ -2171,7 +2465,7 @@ export type Run = {
   output?: Record<string, unknown> | null;
   /** Succeeded runs only. Download with GET /v1/runs/{id}/artifacts/{path}. Absent until then. */
   artifacts?: RunArtifact[];
-  /** Build the run started on, pinned at creation (workflow runs, `GET /v1/runs/{id}` detail only). Null for runs created before builds were recorded. */
+  /** Build the run started on, pinned at creation (`GET /v1/runs/{id}` detail only). Null for a run from before builds were recorded, and for a draft no build was stored for. */
   build?: RunBuild | null;
   /** Present only with `expand=input`. */
   input?: RunInput;
@@ -2199,9 +2493,9 @@ export type RunAccepted = {
   kind: 'workflow' | 'agent';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
-  /** Name of the automation that ran. */
+  /** Name of the automation that ran (its id works wherever a name does). */
   automation: string | null;
-  /** Release number that ran. When the source that ran is no release (a draft, a branch or a build made live without one), an agent run carries the version it asked for and a workflow run null. `commit` then says what ran. */
+  /** Release number that ran. Null when what ran is no release (a draft, a branch, or a build that went live without one): `commit` then says what ran, and `requested` what was asked for. */
   version: string | null;
   /** Source commit that ran; null when none is recorded. */
   commit: string | null;
@@ -2232,9 +2526,9 @@ export type RunArtifactsResponse = {
 export type RunBuild = {
   /** Short build id, e.g. `b-k3xq9m2a`. */
   id: string;
-  /** SHA-256 of the stored workflow definition and the code it references. Does not cover per-run inputs such as pinned inline invoke targets or step overrides. */
+  /** SHA-256 of what was built: the compiled workflow or agent with the code it uses. Does not cover per-run inputs such as pinned inline invoke targets or step overrides. */
   digest: string;
-  /** When this digest was first deployed in the organization. */
+  /** When this digest was first built. */
   createdAt: string;
   /** The author's source commit recorded in the build manifest. Null for drafts, Studio saves and builds that did not record one. */
   commitSha: string | null;
@@ -2291,6 +2585,32 @@ export type RunDebug = {
   traceId?: string | null;
 };
 
+export type RunEmailTrigger = {
+  invocationId: string;
+  aliasId: string;
+  /** Whether the receiving alias currently requires sender authentication. */
+  requireSenderAuth: boolean;
+  /** The reply status. A cancelled run has no reply (not_sent). */
+  replyOutcome:
+    | 'pending'
+    | 'sent'
+    | 'failed'
+    | 'disabled'
+    | 'not_sent'
+    | 'unknown'
+    | 'rejected_no_run';
+  replyMessageId: string | null;
+  replyError: string | null;
+  /** Why the message was rejected or which files were skipped. */
+  rejectionReason: string | null;
+  sourceFrom: string;
+  sourceSubject: string | null;
+  sourceTo: string;
+  sourceCcRecipients: string[];
+  replyTo: string | null;
+  replyCcRecipients: string[];
+};
+
 export type RunError = {
   /** Machine-readable failure code. Do not branch on message text. */
   code: string;
@@ -2305,10 +2625,8 @@ export type RunError = {
 };
 
 export type RunEval = {
-  /** Eval example label (agent example name or workflow example id). */
+  /** The example's name: its folder in the dataset. */
   example: string | null;
-  /** Workflow eval example folder id (workflow runs only). */
-  exampleId?: string | null;
   score: number | null;
   passed: boolean | null;
 };
@@ -2409,11 +2727,11 @@ export type RunListItem = {
   kind: 'workflow' | 'agent';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
-  /** Name of the automation that ran. */
+  /** Name of the automation that ran (its id works wherever a name does). */
   automation: string | null;
   /** What ran: `live` (a build of the branch the project tracks), `draft` (a CLI draft or its eval) or `preview` (a branch or pull request preview, its PR check included). An agent or sub-workflow a run invoked takes the source of that run. */
   source: 'live' | 'draft' | 'preview';
-  /** Release number that ran. When the source that ran is no release (a draft, a branch or a build made live without one), an agent run carries the version it asked for and a workflow run null. `commit` then says what ran. */
+  /** Release number that ran. Null when what ran is no release (a draft, a branch, or a build that went live without one): `commit` then says what ran, and `requested` what was asked for. */
   version: string | null;
   /** Source commit that ran; null when none is recorded. */
   commit: string | null;
@@ -2450,6 +2768,17 @@ export type RunListItem = {
 export type RunRetry = {
   /** Retry attempt index (0 = original run). */
   number: number;
+  /** The earlier tries of this run: it failed, and its `retry` ran it again as the same run. Their steps are kept: `GET /runs/{id}?expand=steps&try=<number>`. Empty when it never ran again. */
+  tries: Array<{
+    /** The try, from 0 (the first). */
+    number: number;
+    /** Why the try failed. */
+    error: string | null;
+    /** The error code of the failure. */
+    code: string | null;
+    /** When the try failed (ISO 8601). */
+    endedAt: string;
+  }>;
   /** Run id of the prior attempt in the retry chain. */
   previousRunId: string | null;
   /** Retry run spawned from this run, if any. `state` here is the later retry, not this run. */
@@ -2505,9 +2834,9 @@ export type RunReviewSummary = {
 };
 
 export type RunStartBody = {
-  /** Project slug. Required for personal and service account keys; a project API key implies its own project and refuses another. */
+  /** Project slug. Required for personal and service account keys when `automation` is a name; a project API key implies its own project and refuses another. */
   project?: string;
-  /** Name of the automation in the project, without a kind prefix. */
+  /** Name or id of the automation. A name is read in `project`, without a kind prefix; an id says its project, so `project` may be left out. */
   automation: string;
   /** What to run: `live` (default), a release (`1.2.3`), a range of releases (`1`, `1.x`, `^1.2.3`, `~1.2.3`, `>=1 <3`; the highest released one that matches) or a 40-character commit sha. */
   version?: string;
@@ -2653,9 +2982,9 @@ export type RunTiming = {
   durationMs: number | null;
   /** From `startedAt` to `completedAt` (to now while it runs), waits included: `durationMs` + `sandboxWaitMs` + `reviewWaitMs`. Null before a worker started it. */
   elapsedMs: number | null;
-  /** How long the run waited in the queue: for a worker (`createdAt` to `startedAt`) and for a code sandbox (`sandboxWaitMs`). Not part of `durationMs`. Null before a worker started it. */
+  /** How long the run waited in the queue: for a worker before it started (`createdAt` to `startedAt`), and after that for a code sandbox or for a worker when it resumed (`sandboxWaitMs`). Not part of `durationMs`. Null before a worker started it. */
   queuedMs: number | null;
-  /** Of the time since `startedAt`, how long the run waited for a code sandbox because all were busy (the ongoing wait included). Part of `queuedMs`, not of `durationMs`; 0 when it never waited. */
+  /** Of the time since `startedAt`, how long the run was back in the queue: for a code sandbox because all were busy, or for a worker when it resumed (the ongoing wait included). Part of `queuedMs`, not of `durationMs`; 0 when it never waited. */
   sandboxWaitMs: number;
   /** True while the run is back in the queue for a code sandbox; its status stays `running`. */
   waitingForSandbox: boolean;
@@ -2701,8 +3030,8 @@ export type RunTrigger = {
     name: string | null;
     email: string;
   } | null;
-  /** Inbound email trigger details (agent runs, `expand=input` not required). */
-  email?: unknown;
+  /** Email delivery and reply details on an agent or workflow run. Returned by runs.get without expand=input. */
+  email?: RunEmailTrigger;
 };
 
 export type RunUsage = {
@@ -2859,6 +3188,61 @@ export type WebhookCredentialStatus = {
   ownerId: string | null;
 };
 
+export type WebhookDelivery = {
+  id: string;
+  receivedAt: string;
+  /** Why it did or did not start a run. */
+  outcome:
+    | 'accepted'
+    | 'duplicate'
+    | 'ignored'
+    | 'challenge'
+    | 'rejected_auth'
+    | 'rejected_signature'
+    | 'rejected_timestamp'
+    | 'rejected_input'
+    | 'rate_limited'
+    | 'disabled'
+    | 'error';
+  statusCode: number;
+  via: 'url' | 'id' | 'test';
+  detail: string | null;
+  runId: string | null;
+  dedupeKey: string | null;
+  bodyBytes: number | null;
+  contentType: string | null;
+  sourceIp: string | null;
+  /** Sent as a test event from Studio or the API. */
+  test: boolean;
+};
+
+export type WebhookDeliveryList = {
+  data: WebhookDelivery[];
+  nextCursor: null;
+};
+
+export type WebhookTestBody = Record<string, unknown>;
+
+export type WebhookTestEventResult = {
+  /** What the webhook did with the event. */
+  outcome:
+    | 'accepted'
+    | 'duplicate'
+    | 'ignored'
+    | 'challenge'
+    | 'rejected_auth'
+    | 'rejected_signature'
+    | 'rejected_timestamp'
+    | 'rejected_input'
+    | 'rate_limited'
+    | 'disabled'
+    | 'error';
+  /** The status a sender would have got. */
+  status: number;
+  detail: string | null;
+  runId: string | null;
+};
+
 export type WorkflowEvaluatorConfig = {
   evaluators: unknown[];
   passThreshold: number;
@@ -2898,11 +3282,17 @@ export interface StatusOptions {
 }
 
 export interface AutomationsListOptions {
-  /** Substring match against the name, title or description */
+  /** Part of the name or description, ignoring case. */
   search?: string;
+  /** Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row. */
+  name?: string;
   /** Only workflows or only agents. */
   kind?: 'workflow' | 'agent';
-  /** Maximum number of automations to return. */
+  /** Only what is directly in this folder, or in none (`top`). Omitted: every folder. */
+  folderId?: string;
+  /** `active` (which includes `disabled`), `archived`, or `all`. */
+  status?: 'active' | 'archived' | 'all';
+  /** Maximum number of automations to return. Default 50. */
   limit?: number;
   /** The `nextCursor` of the page before. */
   cursor?: string;
@@ -2912,6 +3302,10 @@ export interface AutomationsListOptions {
 }
 
 export interface AutomationsGetOptions {
+  /** The release (or branch preview) `inputSchema` and `outputSchema` are read at. Omitted: the live build. */
+  version?: string;
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
@@ -2920,7 +3314,7 @@ export interface RunsListOptions {
   tag?: string[];
   /** Only workflow runs or only agent runs. */
   kind?: 'workflow' | 'agent';
-  /** Only runs of these automations, by name. With `project`, only that project's. */
+  /** Only runs of these automations, by name or id. With `project`, only that project's; an id of another project matches no run. */
   automation?: string[];
   /** Only runs that stand in one of these states. */
   state?: Array<'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled'>;
@@ -2929,8 +3323,10 @@ export interface RunsListOptions {
   /** Only runs these users started (user ids), or `__system__` for runs no user started. */
   triggeredBy?: string[];
   batchId?: string;
-  exampleId?: string;
-  exampleIdContains?: string;
+  /** Only runs of the dataset example with this name. */
+  example?: string;
+  /** Only runs of dataset examples whose name contains this text. */
+  exampleContains?: string;
   /** Only runs linked to a dataset example (eval and example runs). */
   hasExample?: boolean;
   createdAfter?: string;
@@ -2973,6 +3369,8 @@ export interface RunsListOptions {
 export interface RunsGetOptions {
   /** More sections of the run. Ended runs always include top-level output, artifacts, and error. */
   expand?: Array<'input' | 'usage' | 'steps' | 'debug'>;
+  /** With `expand=steps`: the steps of this earlier try of a run that failed and ran again (see `retry.tries`), instead of the current try. */
+  try?: number;
   /** Wait until the record is final (default false). */
   wait?: boolean;
   /** How long to wait, in milliseconds (default 30 minutes). */
@@ -3061,7 +3459,8 @@ export interface DatasetsReviewsListOptions {
 }
 
 export interface ReviewsListOptions {
-  automationId?: string;
+  /** Only tasks of this automation, by name or id. A name is read in `project` when given. An automation the caller cannot see matches nothing. */
+  automation?: string;
   /** Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. */
   status?: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'all';
   waitingBefore?: string;
@@ -3132,18 +3531,24 @@ export interface VariablesDeleteOptions {
 }
 
 export interface WebhooksGetOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface WebhooksRotateOptions {
   /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
   kind: 'bearer' | 'url';
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface WebhooksRevokeOptions {
   /** Only this credential (`url` or `bearer`); without it, both. */
   kind?: 'bearer' | 'url';
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
@@ -3152,20 +3557,28 @@ export interface WebhooksSigningSecretSetOptions {
   secret: string;
   /** How long the replaced secret keeps verifying, in seconds (0 to 604800). Default 86400. */
   graceSeconds?: number;
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface WebhooksSigningSecretClearOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface WebhooksVerifyTokenSetOptions {
   /** The verify token the sender presents in its handshake (Meta hub.verify_token). */
   token: string;
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface WebhooksVerifyTokenClearOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 
@@ -3221,6 +3634,32 @@ export interface RoutesSetOptions {
 export interface RoutesDeleteOptions {
   /** true: validate and return what would change; nothing is written. */
   dryRun?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface AutomationsEmailListOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
+  signal?: AbortSignal;
+}
+
+export interface AutomationsEmailDeliveriesOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
+  signal?: AbortSignal;
+}
+
+export interface WebhooksDeliveriesOptions {
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
+  signal?: AbortSignal;
+}
+
+export interface WebhooksTestOptions {
+  /** The request body. */
+  body: WebhookTestBody;
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
   signal?: AbortSignal;
 }
 

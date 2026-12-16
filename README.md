@@ -1,6 +1,6 @@
 # @eigenpal/sdk
 
-Run, evaluate and release EigenPal automations from TypeScript. Every method mirrors a CLI command and calls the same route: `eigenpal runs get <run>` is `client.runs.get(run)`.
+Run, evaluate and release EigenPal automations from TypeScript. The SDK shares routes with the CLI. For example, `client.runs.get(run)` corresponds to `eigenpal runs get <run>`. [Inspect triggers and deliveries](./docs/automations.md#inspect-triggers-and-deliveries) for both workflows and agents.
 
 [![npm](https://img.shields.io/npm/v/@eigenpal/sdk?color=3B5BDB&labelColor=555&label=npm)](https://www.npmjs.com/package/@eigenpal/sdk)
 [![license](https://img.shields.io/badge/license-Apache--2.0-3B5BDB?labelColor=555)](https://github.com/eigenpal/sdk-typescript/blob/main/LICENSE)

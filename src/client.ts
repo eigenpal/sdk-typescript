@@ -117,8 +117,8 @@ export class EigenPalClient extends EigenPalClientBase {
   }
 
   /**
-   * The live automation of a bare name in the project. The server answers 409
-   * `ambiguous_automation` when a workflow and an agent share the name.
+   * The live automation of a name in the project. The server answers 409
+   * `ambiguous_project` when no project is given and several have the name.
    */
   async #automation(name: string, project?: string, signal?: AbortSignal) {
     const detail = await this.core.request<AutomationDetail>('automations.get', {

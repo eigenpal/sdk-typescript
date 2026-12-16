@@ -1,6 +1,6 @@
 /**
- * The official TypeScript SDK for the EigenPal API. Every method mirrors a
- * CLI command and calls the same route (`docs/reference.md`).
+ * The official TypeScript SDK for the EigenPal API. See `docs/reference.md` for routes
+ * and matching CLI commands.
  *
  * ```ts
  * import { EigenPalClient } from '@eigenpal/sdk';

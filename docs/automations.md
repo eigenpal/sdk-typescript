@@ -8,6 +8,46 @@ const automation = await client.automations.get('invoice-extract');
 const status = await client.status(); // what each environment runs
 ```
 
+## Inspect triggers and deliveries
+
+Use the same calls for an agent or a workflow. `triggers` reports which triggers
+are active. `settings.triggers` holds the options declared in code, including
+paused aliases and mappings. Settings can be absent before the first live build.
+Edit them in `agent.ts` or `workflow.ts` and release the project.
+
+The client uses its configured project to resolve names. Pass an automation id
+or override the project when two projects have the same automation name.
+
+```ts
+const intake = await client.automations.get('intake', { project: 'finance' });
+console.log(intake.triggers.email, intake.settings?.triggers.email?.inputMapping);
+
+for await (const alias of client.automations.email.list(intake.id)) {
+  console.log(alias.email, alias.receives);
+  const recent = await client.automations.email.deliveries(intake.id, alias.id);
+  for (const delivery of recent.data) {
+    console.log(delivery.status, delivery.runId);
+    if (delivery.runId && delivery.status === 'reply_failed') {
+      const run = await client.runs.get(delivery.runId);
+      console.log(run.trigger.email?.replyOutcome, run.trigger.email?.replyError);
+    }
+  }
+}
+```
+
+Use an organization key belonging to a person or service account for webhook
+calls. Editors can read the latest 50 deliveries. Managers can check which
+credentials exist with `client.webhooks.get` and send test events.
+**A matching test event starts a real run as the caller** and can have side
+effects. It skips sender authentication and deduplication. Test the connection
+from the sending service to check both.
+
+```ts
+const hooks = await client.webhooks.deliveries(intake.id);
+const test = await client.webhooks.test(intake.id, { body: { event: 'invoice' } });
+console.log(hooks.data.length, test.outcome, test.runId);
+```
+
 ## Release, promote, rollback
 
 ```ts
@@ -25,12 +65,21 @@ for await (const r of client.releases.list()) console.log(r.version);
 await client.releases.withdraw('1.4.0');
 ```
 
-`release` and `rollback` wait while the server answers 202 (after `Retry-After`); pass `wait: false` to answer at once. `dryRun: true` answers the plan and changes nothing. In a library there is no confirmation: the call is the yes.
+By default, `release` and `promote` poll the operation until it succeeds, fails or
+needs someone to merge a request. Inspect `state`, `result` and `error` on the
+returned operation. Pass `wait: false` to return immediately. `rollback` returns
+when it's done. All three calls take effect without confirmation. Use `dryRun: true`
+to see the plan before changing anything.
 
 ## Variables and organization settings
 
 ```ts
 await client.variables.set('OPENAI_KEY', { value: secret, secret: true });
 for await (const v of client.variables.list()) console.log(v.name);
-await client.emailServers.set('billing', { transport: 'smtp', host: 'smtp.acme.test' });
+await client.emailServers.set('billing', {
+  transport: 'smtp',
+  host: 'smtp.acme.test',
+  fromEmail: 'ops@acme.test',
+  fromName: 'Billing',
+});
 ```

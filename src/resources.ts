@@ -224,12 +224,12 @@ export class DatasetsReviews extends DatasetsReviewsBase {
   }
 }
 
+// Omit the positional name from each transport separately, keeping SMTP and Resend fields.
+type EmailServerOptions<T = EmailServerCreateBody> = T extends unknown ? Omit<T, 'name'> : never;
+
 export class EmailServers extends EmailServersBase {
   /** Create the server of this name, or update it (secrets are write-only). */
-  async set(
-    name: string,
-    config: Omit<EmailServerCreateBody, 'name'> & Signal
-  ): Promise<EmailServer> {
+  async set(name: string, config: EmailServerOptions & Signal): Promise<EmailServer> {
     const { signal, ...fields } = config;
     let cursor: string | undefined;
     do {

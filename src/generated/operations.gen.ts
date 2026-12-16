@@ -32,6 +32,11 @@ export const OPERATIONS = {
     method: 'PATCH',
     path: '/v1/automations/{id}/dataset-review-requests/{reviewId}/items/{itemId}',
   },
+  'automations.email.deliveries': {
+    method: 'GET',
+    path: '/v1/automations/{id}/email/{addressId}/deliveries',
+  },
+  'automations.email.list': { method: 'GET', path: '/v1/automations/{id}/email' },
   'automations.evaluators.get': { method: 'GET', path: '/v1/automations/{id}/evaluators' },
   'automations.examples.list': { method: 'GET', path: '/v1/automations/{id}/examples' },
   'automations.experiments.cancel': {
@@ -54,6 +59,10 @@ export const OPERATIONS = {
   'automations.experiments.list': { method: 'GET', path: '/v1/automations/{id}/experiments' },
   'automations.get': { method: 'GET', path: '/v1/automations/{id}' },
   'automations.list': { method: 'GET', path: '/v1/automations' },
+  'automations.webhook.deliveries': {
+    method: 'GET',
+    path: '/v1/automations/{id}/webhook/deliveries',
+  },
   'automations.webhook.get': { method: 'GET', path: '/v1/automations/{id}/webhook' },
   'automations.webhook.revoke': { method: 'DELETE', path: '/v1/automations/{id}/webhook' },
   'automations.webhook.rotate': { method: 'POST', path: '/v1/automations/{id}/webhook' },
@@ -65,6 +74,7 @@ export const OPERATIONS = {
     method: 'PUT',
     path: '/v1/automations/{id}/webhook/signing-secret',
   },
+  'automations.webhook.test': { method: 'POST', path: '/v1/automations/{id}/webhook/test' },
   'automations.webhook.verifyToken.clear': {
     method: 'DELETE',
     path: '/v1/automations/{id}/webhook/verify-token',

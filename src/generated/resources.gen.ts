@@ -6,7 +6,11 @@ import type { DatasetsReviews, EmailServers, Experiments, Files, Runs } from '..
 import type {
   ApiCallOptions,
   AutomationDetail,
+  AutomationEmailAddress,
+  AutomationEmailAddressList,
   AutomationList,
+  AutomationsEmailDeliveriesOptions,
+  AutomationsEmailListOptions,
   AutomationsGetOptions,
   AutomationsListOptions,
   AutomationSummary,
@@ -20,6 +24,7 @@ import type {
   DeleteEmailServerResponse,
   DeleteFileResponse,
   DeletePromotionRouteResponse,
+  EmailDeliveryList,
   EmailServer,
   EmailServerList,
   EmailServersDeleteOptions,
@@ -83,13 +88,17 @@ import type {
   VariablesSetOptions,
   WebhookCredentials,
   WebhookCredentialStatus,
+  WebhookDeliveryList,
+  WebhooksDeliveriesOptions,
   WebhooksGetOptions,
   WebhooksRevokeOptions,
   WebhooksRotateOptions,
   WebhooksSigningSecretClearOptions,
   WebhooksSigningSecretSetOptions,
+  WebhooksTestOptions,
   WebhooksVerifyTokenClearOptions,
   WebhooksVerifyTokenSetOptions,
+  WebhookTestEventResult,
 } from './types.gen.js';
 /** The hand-written classes that fill the custom methods. */
 export interface ResourceImpls {
@@ -144,12 +153,66 @@ export class ProjectsResource {
   }
 }
 
-export class AutomationsResource {
+export class AutomationsEmailResource {
   constructor(
     protected readonly core: Core,
     impls: ResourceImpls
   ) {
     void impls;
+  }
+
+  /**
+   * List the email addresses of an automation
+   *
+   * Read the full delivery address, sender policy and status of each alias held by an agent or workflow.
+   *
+   * Route: `GET /v1/automations/{id}/email`
+   *
+   * Answers a page; iterate it (`for await`) for every item.
+   */
+  list(
+    automation: string,
+    options: AutomationsEmailListOptions = {}
+  ): PagePromise<AutomationEmailAddress, AutomationEmailAddressList> {
+    return this.core.page<AutomationEmailAddress, AutomationEmailAddressList>(
+      'automations.email.list',
+      { path: { id: automation }, project: options.project, signal: options.signal },
+      { project: 'query', list: { key: 'data', paging: 'none' } }
+    );
+  }
+
+  /**
+   * List the latest emails to one address
+   *
+   * Inspect the last ten deliveries to an address from the email list, including refusals and run ids.
+   *
+   * Route: `GET /v1/automations/{id}/email/{addressId}/deliveries`
+   */
+  deliveries(
+    automation: string,
+    addressId: string,
+    options: AutomationsEmailDeliveriesOptions = {}
+  ): Promise<EmailDeliveryList> {
+    return this.core.request<EmailDeliveryList>(
+      'automations.email.deliveries',
+      {
+        path: { id: automation, addressId: addressId },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
+  }
+}
+
+export class AutomationsResource {
+  readonly email: AutomationsEmailResource;
+
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    this.email = new AutomationsEmailResource(core, impls);
   }
 
   /**
@@ -165,7 +228,10 @@ export class AutomationsResource {
       {
         query: {
           search: options.search,
+          name: options.name,
           kind: options.kind,
+          folderId: options.folderId,
+          status: options.status,
           limit: options.limit,
           cursor: options.cursor,
         },
@@ -182,10 +248,16 @@ export class AutomationsResource {
    * CLI: `eigenpal automations get <automation>[@live]` · Route: `GET /v1/automations/{id}`
    */
   get(automation: string, options: AutomationsGetOptions = {}): Promise<AutomationDetail> {
-    return this.core.request<AutomationDetail>('automations.get', {
-      path: { id: automation },
-      signal: options.signal,
-    });
+    return this.core.request<AutomationDetail>(
+      'automations.get',
+      {
+        path: { id: automation },
+        query: { version: options.version },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
   }
 }
 
@@ -216,8 +288,8 @@ export abstract class RunsResource {
           trigger: options.trigger,
           triggeredBy: options.triggeredBy,
           batchId: options.batchId,
-          exampleId: options.exampleId,
-          exampleIdContains: options.exampleIdContains,
+          example: options.example,
+          exampleContains: options.exampleContains,
           hasExample: options.hasExample,
           createdAfter: options.createdAfter,
           createdBefore: options.createdBefore,
@@ -261,7 +333,11 @@ export abstract class RunsResource {
   get(run: string, options: RunsGetOptions = {}): Promise<Run> {
     return this.core.request<Run>(
       'runs.get',
-      { path: { id: run }, query: { expand: options.expand }, signal: options.signal },
+      {
+        path: { id: run },
+        query: { expand: options.expand, try: options.try },
+        signal: options.signal,
+      },
       {
         wait: {
           enabled: options.wait ?? false,
@@ -616,7 +692,7 @@ export class ReviewsResource {
       'humanReviews.list',
       {
         query: {
-          automationId: options.automationId,
+          automation: options.automation,
           status: options.status,
           waitingBefore: options.waitingBefore,
           limit: options.limit,
@@ -788,11 +864,16 @@ export class WebhooksSigningSecretResource {
     automation: string,
     options: WebhooksSigningSecretSetOptions
   ): Promise<WebhookCredentialStatus> {
-    return this.core.request<WebhookCredentialStatus>('automations.webhook.signingSecret.set', {
-      path: { id: automation },
-      body: { secret: options.secret, graceSeconds: options.graceSeconds },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentialStatus>(
+      'automations.webhook.signingSecret.set',
+      {
+        path: { id: automation },
+        body: { secret: options.secret, graceSeconds: options.graceSeconds },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
   }
 
   /**
@@ -804,10 +885,11 @@ export class WebhooksSigningSecretResource {
     automation: string,
     options: WebhooksSigningSecretClearOptions = {}
   ): Promise<WebhookCredentialStatus> {
-    return this.core.request<WebhookCredentialStatus>('automations.webhook.signingSecret.clear', {
-      path: { id: automation },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentialStatus>(
+      'automations.webhook.signingSecret.clear',
+      { path: { id: automation }, project: options.project, signal: options.signal },
+      { project: 'query' }
+    );
   }
 }
 
@@ -828,11 +910,16 @@ export class WebhooksVerifyTokenResource {
     automation: string,
     options: WebhooksVerifyTokenSetOptions
   ): Promise<WebhookCredentialStatus> {
-    return this.core.request<WebhookCredentialStatus>('automations.webhook.verifyToken.set', {
-      path: { id: automation },
-      body: { token: options.token },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentialStatus>(
+      'automations.webhook.verifyToken.set',
+      {
+        path: { id: automation },
+        body: { token: options.token },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
   }
 
   /**
@@ -844,10 +931,11 @@ export class WebhooksVerifyTokenResource {
     automation: string,
     options: WebhooksVerifyTokenClearOptions = {}
   ): Promise<WebhookCredentialStatus> {
-    return this.core.request<WebhookCredentialStatus>('automations.webhook.verifyToken.clear', {
-      path: { id: automation },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentialStatus>(
+      'automations.webhook.verifyToken.clear',
+      { path: { id: automation }, project: options.project, signal: options.signal },
+      { project: 'query' }
+    );
   }
 }
 
@@ -864,15 +952,16 @@ export class WebhooksResource {
   }
 
   /**
-   * Which credentials a workflow's webhook has and who its runs act as. Values are never shown.
+   * Which credentials the webhook of a workflow or agent has and who its runs act as. Values are never shown.
    *
    * CLI: `eigenpal webhooks get <automation>` · Route: `GET /v1/automations/{id}/webhook`
    */
   get(automation: string, options: WebhooksGetOptions = {}): Promise<WebhookCredentials> {
-    return this.core.request<WebhookCredentials>('automations.webhook.get', {
-      path: { id: automation },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentials>(
+      'automations.webhook.get',
+      { path: { id: automation }, project: options.project, signal: options.signal },
+      { project: 'query' }
+    );
   }
 
   /**
@@ -881,11 +970,16 @@ export class WebhooksResource {
    * CLI: `eigenpal webhooks rotate <automation>` · Route: `POST /v1/automations/{id}/webhook`
    */
   rotate(automation: string, options: WebhooksRotateOptions): Promise<IssuedWebhookCredential> {
-    return this.core.request<IssuedWebhookCredential>('automations.webhook.rotate', {
-      path: { id: automation },
-      body: { kind: options.kind },
-      signal: options.signal,
-    });
+    return this.core.request<IssuedWebhookCredential>(
+      'automations.webhook.rotate',
+      {
+        path: { id: automation },
+        body: { kind: options.kind },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
   }
 
   /**
@@ -897,11 +991,54 @@ export class WebhooksResource {
     automation: string,
     options: WebhooksRevokeOptions = {}
   ): Promise<WebhookCredentialStatus> {
-    return this.core.request<WebhookCredentialStatus>('automations.webhook.revoke', {
-      path: { id: automation },
-      query: { kind: options.kind },
-      signal: options.signal,
-    });
+    return this.core.request<WebhookCredentialStatus>(
+      'automations.webhook.revoke',
+      {
+        path: { id: automation },
+        query: { kind: options.kind },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
+  }
+
+  /**
+   * List the latest webhook deliveries
+   *
+   * Inspect the last 50 webhook deliveries. Requires Editor access.
+   *
+   * Route: `GET /v1/automations/{id}/webhook/deliveries`
+   */
+  deliveries(
+    automation: string,
+    options: WebhooksDeliveriesOptions = {}
+  ): Promise<WebhookDeliveryList> {
+    return this.core.request<WebhookDeliveryList>(
+      'automations.webhook.deliveries',
+      { path: { id: automation }, project: options.project, signal: options.signal },
+      { project: 'query' }
+    );
+  }
+
+  /**
+   * Send a test event to the webhook
+   *
+   * Send a JSON event as the caller. A matching event starts a real run. Requires Manager access.
+   *
+   * Route: `POST /v1/automations/{id}/webhook/test`
+   */
+  test(automation: string, options: WebhooksTestOptions): Promise<WebhookTestEventResult> {
+    return this.core.request<WebhookTestEventResult>(
+      'automations.webhook.test',
+      {
+        path: { id: automation },
+        body: options.body,
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query' }
+    );
   }
 }
 

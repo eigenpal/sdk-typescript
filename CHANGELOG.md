@@ -1,5 +1,11 @@
 # @eigenpal/sdk
 
+## 1.1.0
+
+### Minor Changes
+
+- e08a628: **Breaking:** the TypeScript and Python clients follow the API: a dataset example is named by its name everywhere (`eval.example`, `example` parameters) and `exampleId` is gone, a run's `version` is a release number or null, automations have no `title` and list items have `project` in place of `projectId`, and a name that several projects hold fails with `ambiguous_project` instead of `ambiguous_automation`. Both clients expose typed trigger settings for agents and workflows. For an email run, `client.runs.get` returns the sender, subject and reply outcome in `trigger.email`. Use `client.automations.email.list` for full addresses, `client.automations.email.deliveries` and `client.webhooks.deliveries` for history, and `client.webhooks.test` to send a test event that can start a real run. Automation detail and webhook calls now use the client project when resolving a name.
+
 ## 1.0.4
 
 ### Patch Changes
