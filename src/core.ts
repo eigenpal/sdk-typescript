@@ -248,6 +248,7 @@ export class Core {
     let joined: string;
     if (/\/api\/v1$/.test(base) && path.startsWith('/v1/')) joined = base + path.slice(3);
     else if (/\/v1$/.test(base) && path.startsWith('/v1/')) joined = base + path.slice(3);
+    else if (path.startsWith('/api/v1/') && /\/v1$/.test(base)) joined = base + path.slice(7);
     else if (path.startsWith('/api/v1/') && /\/api$/.test(base)) joined = base + path.slice(4);
     else if (path.startsWith('/api/v1/')) joined = base + path.slice(4);
     else joined = base + path;
