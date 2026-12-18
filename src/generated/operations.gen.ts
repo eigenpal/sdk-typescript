@@ -148,6 +148,7 @@ export const OPERATIONS = {
   'runs.artifacts.list': { method: 'GET', path: '/v1/runs/{id}/artifacts' },
   'runs.cancel': { method: 'POST', path: '/v1/runs/{id}/cancel' },
   'runs.events.list': { method: 'GET', path: '/v1/runs/{id}/events' },
+  'runs.evidence.get': { method: 'GET', path: '/v1/runs/{id}/evidence' },
   'runs.example.get': { method: 'GET', path: '/v1/runs/{id}/example' },
   'runs.get': { method: 'GET', path: '/v1/runs/{id}' },
   'runs.list': { method: 'GET', path: '/v1/runs' },
@@ -158,6 +159,18 @@ export const OPERATIONS = {
   'variables.delete': { method: 'DELETE', path: '/v1/variables/{name}' },
   'variables.list': { method: 'GET', path: '/v1/variables' },
   'variables.set': { method: 'PUT', path: '/v1/variables/{name}' },
+  'verification.queues.list': { method: 'GET', path: '/v1/verification/queues' },
+  'verification.tasks.create': { method: 'POST', path: '/v1/verification/tasks' },
+  'verification.tasks.evidence.get': {
+    method: 'GET',
+    path: '/v1/verification/tasks/{taskId}/evidence/{kind}',
+  },
+  'verification.tasks.files.content.get': {
+    method: 'GET',
+    path: '/v1/verification/tasks/{taskId}/files/{fileId}/content',
+  },
+  'verification.tasks.fromRun': { method: 'POST', path: '/v1/verification/tasks/from-run' },
+  'verification.tasks.get': { method: 'GET', path: '/v1/verification/tasks/{taskId}' },
 } as const satisfies Record<string, { method: string; path: string; idempotent?: false }>;
 
 export type OperationId = keyof typeof OPERATIONS;

@@ -105,6 +105,18 @@ export type AuthCheckResponse = {
   /** The organization role of the key's user (owner, admin, member, viewer); null for a key with no member behind it (the service agent). */
   role: string | null;
   scope: string[];
+  /** Modules available to this organization. Older installations can omit this field. Resource permissions still apply. */
+  modules?: Array<
+    | 'workflows'
+    | 'agents'
+    | 'parse'
+    | 'extract'
+    | 'verification'
+    | 'evaluation'
+    | 'promotion'
+    | 'studio_editing'
+    | 'process_discovery'
+  >;
   /** The project a project API key is limited to; null for an organization-wide key. */
   project: {
     id: string;
@@ -211,7 +223,7 @@ export type AutomationEmailTrigger = {
   >;
 };
 
-export type AutomationKind = 'workflow' | 'agent';
+export type AutomationKind = 'workflow' | 'agent' | 'parser' | 'extractor';
 
 export type AutomationList = {
   data: AutomationSummary[];
@@ -526,10 +538,15 @@ export type CreatedProjectRelease = {
   tag?: string | null;
   commit?: string | null;
   buildId?: string | null;
+  queues?: string[];
+  queueChanges?: Array<{
+    name: string;
+    change: 'added' | 'modified' | 'deleted';
+  }>;
   /** What the release holds: every workflow and agent of the build, each marked changed. Null in a branch dry run whose head is not built yet. */
   automations?: Array<{
     name: string;
-    kind: 'workflow' | 'agent';
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor';
     /** New or changed against the newest release before it (true in the first release). */
     changed: boolean;
     /** Not in the release before it (every automation of the first release; also changed). */
@@ -628,6 +645,10 @@ export type DatasetExample = {
   /** Automation that owns this example. */
   automationId: string;
   kind: AutomationKind;
+  /** For extractors, expected holds the complete customer data without evidence. */
+  documentKind?: 'parser' | 'extractor';
+  /** On extractor example detail, a mismatch with the current customer schema. Expected data is preserved. */
+  expectedSchemaWarning?: string;
   /** Input arguments used when this example is run. Null when listing with `include=metadata`. */
   input: Record<string, unknown> | null;
   /** Expected JSON output for evaluator comparisons. Null when listing with `include=metadata`. */
@@ -1585,10 +1606,11 @@ export type ProjectPromotion = {
     path: string;
     change: 'added' | 'modified' | 'deleted';
   }>;
-  /** A dry run (`planned`): the automations those files belong to. */
+  /** A dry run (`planned`): the automations and queues those files belong to. */
   automations?: Array<{
-    kind: 'workflow' | 'agent';
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor' | 'queue';
     name: string;
+    change?: 'added' | 'modified' | 'deleted';
   }>;
   branch?: string;
   /** planned or requested: the next environment runs the same code under another release. The request changes no file and only records this release; once merged there the environment shows it, on the build it already runs. */
@@ -1683,10 +1705,12 @@ export type ProjectReleaseDetail = {
   } | null;
   /** Its build is what is live here now. */
   live: boolean;
-  /** Every workflow and agent of the release's build, then those it removed (removed). */
+  /** Queue names in this release. Older installations can omit this field. */
+  queues?: string[];
+  /** Automations in this release, followed by any removed from the previous release. */
   automations: Array<{
     name: string;
-    kind: 'workflow' | 'agent';
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor';
     /** New or changed since the release numbered before it; true in the first release. */
     changed: boolean;
     /** Not in the release before it (every automation of the first release; also changed). */
@@ -1694,12 +1718,12 @@ export type ProjectReleaseDetail = {
     /** In the release before it but not in this one: the release takes it out (also changed). */
     removed?: boolean;
   }>;
-  /** The eval results recorded when the release's build went live: per workflow and per agent, its dataset run on the live version (an experiment). One left out ran none at that build: no dataset (or, for an agent, no evaluator), unchanged since an earlier build (its results stand), or project variables not set yet. */
+  /** The eval results recorded when the release's build went live: per automation, its dataset run on the live version (an experiment). One left out ran none at that build: no dataset (or, for an agent, no evaluator), unchanged since an earlier build (its results stand), or project variables not set yet. */
   evals: Array<{
     automation: string;
-    /** The workflow or agent id, for its experiment page. */
+    /** The automation ID for its experiment page. */
     automationId: string;
-    kind: 'workflow' | 'agent';
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor';
     experimentId: string;
     /** Where the experiment stands, as runs say it. */
     state: string;
@@ -1749,6 +1773,10 @@ export type ProjectRollback = {
     digest: string | null;
   };
   changed: string[];
+  queueChanges?: Array<{
+    name: string;
+    change: 'added' | 'modified' | 'deleted';
+  }>;
   /** A rollback archives workflows and agents added after the target build. Runs in progress keep their original build. */
   note: string;
   /** The release rolled back to (`to`), if any. */
@@ -1865,8 +1893,9 @@ export type ProjectStatus = {
     detected: {
       /** The build the automations were read from; null when no build succeeded yet. */
       commitSha: string | null;
+      queues?: string[];
       automations: Array<{
-        kind: 'workflow' | 'agent';
+        kind: 'workflow' | 'agent' | 'parser' | 'extractor';
         slug: string;
         file: string;
         /** Its evals; null without any (no dataset the build could read, or an agent without examples). */
@@ -1909,7 +1938,7 @@ export type ProjectStatus = {
         source: 'build' | 'evals' | 'dataset' | 'live';
         /** The automation the problem belongs to; null for a problem of the project as a whole. */
         automation: {
-          kind: 'workflow' | 'agent';
+          kind: 'workflow' | 'agent' | 'parser' | 'extractor';
           slug: string;
         } | null;
       }>;
@@ -1941,10 +1970,11 @@ export type ProjectStatus = {
     /** `problem` already quotes the build's first error. */
     problemQuotesError: boolean;
     updatedAt: string;
-    /** The preview workflows of the branch the caller can open. */
+    /** The preview workflows, parsers and extractors the caller can open. */
     workflows: Array<{
       id: string;
       name: string;
+      documentKind?: 'parser' | 'extractor';
     }>;
     /** The agents of the branch's previewed build the caller can open, by name. Each runs at the build's commit (`<agent>@<branch>`), also before it has ever been live. */
     agents: string[];
@@ -2259,14 +2289,19 @@ export type ReviewConfirmFieldBody = {
 export type ReviewList = {
   data: Array<{
     id: string;
-    runId: string;
-    automationId: string;
+    runId: string | null;
+    automationId: string | null;
+    queueId?: string;
+    queueName?: string;
+    assignedTo?: string | null;
+    assignedToName?: string | null;
+    externalId?: string;
     automationName: string;
     project?: {
       id: string;
       slug: string;
     } | null;
-    sourceKind: 'workflow_step' | 'agent_tool';
+    sourceKind: 'workflow_step' | 'agent_tool' | 'external' | 'past_run';
     sourceLabel: string;
     status: 'pending' | 'approved' | 'rejected' | 'cancelled';
     requiredCount: number;
@@ -2302,14 +2337,19 @@ export type ReviewRejectBody = {
 
 export type ReviewTaskDetail = {
   id: string;
-  runId: string;
-  automationId: string;
+  runId: string | null;
+  automationId: string | null;
+  queueId?: string;
+  queueName?: string;
+  assignedTo?: string | null;
+  assignedToName?: string | null;
+  externalId?: string;
   automationName: string;
   project?: {
     id: string;
     slug: string;
   } | null;
-  sourceKind: 'workflow_step' | 'agent_tool';
+  sourceKind: 'workflow_step' | 'agent_tool' | 'external' | 'past_run';
   sourceLabel: string;
   status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   requiredCount: number;
@@ -2338,9 +2378,53 @@ export type ReviewTaskDetail = {
     size?: number;
     fieldName?: string;
     artifactPath: string;
+    sha256?: string;
     /** run_input for authorized run input files; attachment for extra current-run files. Omitted on historical tasks and inferred at read time. */
     role?: 'run_input' | 'attachment';
   }>;
+  /** The approved submission’s completed source run, only when the reviewer may open it. */
+  sourceRunId?: string;
+  verification?: {
+    fields?: Record<
+      string,
+      {
+        confidence?: number | 'low' | 'medium' | 'high';
+        source?: Array<{
+          document: string;
+          page?: number;
+          bbox?: [number, number, number, number];
+          quote?: string;
+        }>;
+        entity?: string;
+        needsReview?: boolean;
+        reason?: string;
+        status?: 'confirmed' | 'corrected' | 'added';
+        missing?: boolean;
+      }
+    >;
+    documents?: Array<{
+      id: string;
+      fileId?: string;
+      filename?: string;
+      mimeType?: string;
+      pageCount?: number;
+      firstPage?: number;
+      sha256?: string;
+      archive?: {
+        fileId?: string;
+        filename?: string;
+        path: string;
+      };
+      rendered?: {
+        artifactId: string;
+      };
+    }>;
+    lineage?: {
+      artifactId: string;
+      sha256: string;
+    };
+    rows?: Record<string, string | null>;
+  };
   /** Non-file trigger input derived at read time. Null when every field is a file or external source id. omitted_too_large when the projection exceeds the review data byte limit. */
   input:
     | {
@@ -2422,7 +2506,7 @@ export type RotateWebhookCredentialRequest = {
 
 export type Run = {
   id: string;
-  kind: 'workflow' | 'agent';
+  kind: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
   /** Name of the automation that ran (its id works wherever a name does). */
@@ -2442,7 +2526,7 @@ export type Run = {
   tags: string[];
   /** Deterministic pseudo-random rank in [0, 1) for this run within the organization. Use with a sample rate threshold to review a stable subset. */
   sampleRank: number;
-  /** Parent run id when this run was started by an invoke step. Omitted for top-level runs. */
+  /** ID of the invoking run. Omitted for top-level runs and parents this caller cannot open. */
   parentRunId?: string;
   timing: RunTiming;
   trigger: RunTrigger;
@@ -2490,7 +2574,7 @@ export type Run = {
 
 export type RunAccepted = {
   id: string;
-  kind: 'workflow' | 'agent';
+  kind: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
   /** Name of the automation that ran (its id works wherever a name does). */
@@ -2538,7 +2622,7 @@ export type RunBuild = {
 
 export type RunCancelResponse = {
   id: string;
-  kind: 'workflow' | 'agent';
+  kind: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Where the run stands: queued, running, waiting (a person must act: see `reviewTaskId`), succeeded, failed, cancelled. */
   state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
   cancellation: {
@@ -2652,7 +2736,7 @@ export type RunExample = {
     automation: {
       id: string;
       name: string | null;
-      kind: 'workflow' | 'agent';
+      kind: 'workflow' | 'agent' | 'parser' | 'extractor';
     };
     state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
   };
@@ -2724,7 +2808,7 @@ export type RunList = {
 
 export type RunListItem = {
   id: string;
-  kind: 'workflow' | 'agent';
+  kind: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Slug of the project of the automation that ran. Null once it is deleted. */
   project: string | null;
   /** Name of the automation that ran (its id works wherever a name does). */
@@ -2744,7 +2828,7 @@ export type RunListItem = {
   tags: string[];
   /** Deterministic pseudo-random rank in [0, 1) for this run within the organization. Use with a sample rate threshold to review a stable subset. */
   sampleRank: number;
-  /** Parent run id when this run was started by an invoke step. Omitted for top-level runs. */
+  /** ID of the invoking run. Omitted for top-level runs and parents this caller cannot open. */
   parentRunId?: string;
   timing: RunTiming;
   trigger: RunTrigger;
@@ -3156,6 +3240,248 @@ export type VariableSetResponse = {
   }>;
 };
 
+export type VerificationQueue = {
+  id: string;
+  projectId: string;
+  name: string;
+  definition: {
+    description?: string;
+    instructions?: string;
+    schema?: Record<string, unknown>;
+    selection?:
+      | {
+          /** RFC 6901 pointers or wildcard patterns (for example `/items/* /amount`) */
+          include?: string[];
+          /** RFC 6901 pointers removed after include expansion */
+          exclude?: string[];
+          /** Per-field selection policy keyed by exact pointers or wildcard patterns. Exact beats the most specific wildcard; equally specific overlapping wildcards are rejected. */
+          fields?: Record<
+            string,
+            {
+              /** Always require review, or never/skip review for matching paths */
+              review?: 'always' | 'never' | 'skip';
+              /** Per-field confidence threshold; overrides the global threshold for matching paths */
+              threshold?: number | 'low' | 'medium' | 'high' | string;
+            }
+          >;
+          mode: 'confidence';
+          threshold: number | 'low' | 'medium' | 'high' | string;
+          missingConfidence?: 'review' | 'skip';
+        }
+      | {
+          /** RFC 6901 pointers or wildcard patterns (for example `/items/* /amount`) */
+          include?: string[];
+          /** RFC 6901 pointers removed after include expansion */
+          exclude?: string[];
+          /** Per-field selection policy keyed by exact pointers or wildcard patterns. Exact beats the most specific wildcard; equally specific overlapping wildcards are rejected. */
+          fields?: Record<
+            string,
+            {
+              /** Always require review, or never/skip review for matching paths */
+              review?: 'always' | 'never' | 'skip';
+              /** Per-field confidence threshold; overrides the global threshold for matching paths */
+              threshold?: number | 'low' | 'medium' | 'high' | string;
+            }
+          >;
+          mode: 'explicit';
+        }
+      | {
+          /** RFC 6901 pointers or wildcard patterns (for example `/items/* /amount`) */
+          include?: string[];
+          /** RFC 6901 pointers removed after include expansion */
+          exclude?: string[];
+          /** Per-field selection policy keyed by exact pointers or wildcard patterns. Exact beats the most specific wildcard; equally specific overlapping wildcards are rejected. */
+          fields?: Record<
+            string,
+            {
+              /** Always require review, or never/skip review for matching paths */
+              review?: 'always' | 'never' | 'skip';
+              /** Per-field confidence threshold; overrides the global threshold for matching paths */
+              threshold?: number | 'low' | 'medium' | 'high' | string;
+            }
+          >;
+          mode: 'all';
+        };
+    webhook?: string;
+    name: string;
+    path: string;
+  };
+  archivedAt: string | null;
+  canSubmit: boolean;
+  canReview: boolean;
+  canManage: boolean;
+};
+
+export type VerificationQueues = {
+  data: VerificationQueue[];
+  nextCursor: null;
+};
+
+export type VerificationResult = {
+  data: Record<string, unknown> | unknown[];
+  fields?: Record<
+    string,
+    {
+      confidence?: number | 'low' | 'medium' | 'high';
+      source?: Array<{
+        document: string;
+        page?: number;
+        bbox?: [number, number, number, number];
+        quote?: string;
+      }>;
+      entity?: string;
+      needsReview?: boolean;
+      reason?: string;
+      status?: 'confirmed' | 'corrected' | 'added';
+      missing?: boolean;
+    }
+  >;
+  documents?: Array<{
+    id: string;
+    fileId?: string;
+    filename?: string;
+    mimeType?: string;
+    pageCount?: number;
+    firstPage?: number;
+    sha256?: string;
+    archive?: {
+      fileId?: string;
+      filename?: string;
+      path: string;
+    };
+    rendered?: {
+      artifactId: string;
+    };
+  }>;
+  lineage?: {
+    artifactId: string;
+    sha256: string;
+  };
+  rows: Record<string, string | null>;
+  decision: 'approved' | 'rejected';
+  reviewerId: string;
+  reason: string | null;
+  decidedAt: string;
+  patch: Array<
+    | {
+        op: 'add' | 'replace';
+        path: '' | string;
+        value: unknown;
+      }
+    | {
+        op: 'remove';
+        path: '' | string;
+      }
+    | {
+        op: 'move';
+        path: '' | string;
+        from: '' | string;
+      }
+  >;
+};
+
+export type VerificationRunSubmit = {
+  queueId: string;
+  idempotencyKey: string;
+  /** Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. */
+  assignedTo?: string;
+  externalId?: string;
+  runId: string;
+};
+
+export type VerificationSubmit = {
+  data: Record<string, unknown> | unknown[];
+  fields?: Record<
+    string,
+    {
+      confidence?: number | 'low' | 'medium' | 'high';
+      source?: Array<{
+        document: string;
+        page?: number;
+        bbox?: [number, number, number, number];
+        quote?: string;
+      }>;
+      entity?: string;
+      needsReview?: boolean;
+      reason?: string;
+      status?: 'confirmed' | 'corrected' | 'added';
+      missing?: boolean;
+    }
+  >;
+  documents?: Array<{
+    id: string;
+    fileId?: string;
+    filename?: string;
+    mimeType?: string;
+    pageCount?: number;
+    firstPage?: number;
+    sha256?: string;
+    archive?: {
+      fileId?: string;
+      filename?: string;
+      path: string;
+    };
+    rendered?: {
+      artifactId: string;
+    };
+  }>;
+  lineage?: Record<string, unknown>;
+  queueId: string;
+  idempotencyKey: string;
+  /** Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. */
+  assignedTo?: string;
+  externalId?: string;
+  files?: Array<
+    | {
+        id: string;
+        source: string;
+        reference: string | Record<string, string | boolean>;
+      }
+    | {
+        id: string;
+        fileId: string;
+        /** PDF used for page evidence on this Office document. Supply Base64 or a local reusable PDF upload and its SHA-256 digest. */
+        renderedPdf?:
+          | {
+              sha256: string;
+              fileId: string;
+            }
+          | {
+              sha256: string;
+              bytesBase64: string;
+            };
+      }
+    | {
+        id: string;
+        /** PDF used for page evidence on this Office document. Supply Base64 or a local reusable PDF upload and its SHA-256 digest. */
+        renderedPdf?:
+          | {
+              sha256: string;
+              fileId: string;
+            }
+          | {
+              sha256: string;
+              bytesBase64: string;
+            };
+        filename: string;
+        mimeType?: string;
+        /** Base64 without a data URL prefix. */
+        bytesBase64: string;
+      }
+  >;
+};
+
+export type VerificationTask = {
+  taskId: string;
+  queueId: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'preparing';
+  version: number;
+  /** Authenticated Studio path for a reviewer. */
+  reviewUrl: string;
+  externalId: string | null;
+  result: VerificationResult | null;
+};
+
 export type WebhookCredentials = {
   /** A bearer secret exists. */
   bearer: boolean;
@@ -3286,8 +3612,8 @@ export interface AutomationsListOptions {
   search?: string;
   /** Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row. */
   name?: string;
-  /** Only workflows or only agents. */
-  kind?: 'workflow' | 'agent';
+  /** Filter by automation kind. */
+  kind?: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Only what is directly in this folder, or in none (`top`). Omitted: every folder. */
   folderId?: string;
   /** `active` (which includes `disabled`), `archived`, or `all`. */
@@ -3312,8 +3638,8 @@ export interface AutomationsGetOptions {
 export interface RunsListOptions {
   /** Only runs carrying any of these tags (exact, case-sensitive). Repeat the key per tag. */
   tag?: string[];
-  /** Only workflow runs or only agent runs. */
-  kind?: 'workflow' | 'agent';
+  /** Filter by the definition that ran, including a parser or an extractor. */
+  kind?: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Only runs of these automations, by name or id. With `project`, only that project's; an id of another project matches no run. */
   automation?: string[];
   /** Only runs that stand in one of these states. */
@@ -3375,6 +3701,14 @@ export interface RunsGetOptions {
   wait?: boolean;
   /** How long to wait, in milliseconds (default 30 minutes). */
   timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface RunsEvidenceOptions {
+  /** Opaque reference in lineage, parsed, or documents[].rendered. */
+  artifactId: string;
+  /** SHA-256 supplied with the evidence reference. Required for JSON. */
+  sha256?: string;
   signal?: AbortSignal;
 }
 
@@ -3461,6 +3795,8 @@ export interface DatasetsReviewsListOptions {
 export interface ReviewsListOptions {
   /** Only tasks of this automation, by name or id. A name is read in `project` when given. An automation the caller cannot see matches nothing. */
   automation?: string;
+  /** Only tasks of this verification queue. When combined with automation, both filters must match and the source must be visible. */
+  queueId?: string;
   /** Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. */
   status?: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'all';
   waitingBefore?: string;
@@ -3498,6 +3834,118 @@ export interface ReviewsRejectOptions {
 }
 
 export interface ReviewsDownloadOptions {
+  signal?: AbortSignal;
+}
+
+export interface VerificationQueuesListOptions {
+  archived?: 'true' | 'false';
+  /** Project slug or id; defaults to the client project. */
+  project?: string;
+  signal?: AbortSignal;
+}
+
+export interface VerificationSubmitOptions {
+  fields?: Record<
+    string,
+    {
+      confidence?: number | 'low' | 'medium' | 'high';
+      source?: Array<{
+        document: string;
+        page?: number;
+        bbox?: [number, number, number, number];
+        quote?: string;
+      }>;
+      entity?: string;
+      needsReview?: boolean;
+      reason?: string;
+      status?: 'confirmed' | 'corrected' | 'added';
+      missing?: boolean;
+    }
+  >;
+  documents?: Array<{
+    id: string;
+    fileId?: string;
+    filename?: string;
+    mimeType?: string;
+    pageCount?: number;
+    firstPage?: number;
+    sha256?: string;
+    archive?: {
+      fileId?: string;
+      filename?: string;
+      path: string;
+    };
+    rendered?: {
+      artifactId: string;
+    };
+  }>;
+  lineage?: Record<string, unknown>;
+  idempotencyKey: string;
+  /** Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. */
+  assignedTo?: string;
+  externalId?: string;
+  files?: Array<
+    | {
+        id: string;
+        source: string;
+        reference: string | Record<string, string | boolean>;
+      }
+    | {
+        id: string;
+        fileId: string;
+        /** PDF used for page evidence on this Office document. Supply Base64 or a local reusable PDF upload and its SHA-256 digest. */
+        renderedPdf?:
+          | {
+              sha256: string;
+              fileId: string;
+            }
+          | {
+              sha256: string;
+              bytesBase64: string;
+            };
+      }
+    | {
+        id: string;
+        /** PDF used for page evidence on this Office document. Supply Base64 or a local reusable PDF upload and its SHA-256 digest. */
+        renderedPdf?:
+          | {
+              sha256: string;
+              fileId: string;
+            }
+          | {
+              sha256: string;
+              bytesBase64: string;
+            };
+        filename: string;
+        mimeType?: string;
+        /** Base64 without a data URL prefix. */
+        bytesBase64: string;
+      }
+  >;
+  signal?: AbortSignal;
+}
+
+export interface VerificationSubmitRunOptions {
+  idempotencyKey: string;
+  /** Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. */
+  assignedTo?: string;
+  externalId?: string;
+  signal?: AbortSignal;
+}
+
+export interface VerificationGetOptions {
+  /** Wait until the record is final (default false). */
+  wait?: boolean;
+  /** How long to wait, in milliseconds (default 30 minutes). */
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface VerificationDownloadOptions {
+  signal?: AbortSignal;
+}
+
+export interface VerificationEvidenceOptions {
   signal?: AbortSignal;
 }
 

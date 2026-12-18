@@ -1,9 +1,19 @@
-# @eigenpal/sdk
+<p align="center">
+  <a href="https://www.eigenpal.com">
+    <img src="https://raw.githubusercontent.com/eigenpal/cli/main/readme-logo.svg" alt="EigenPal" width="320" height="90" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@eigenpal/sdk"><img src="https://img.shields.io/npm/v/@eigenpal/sdk?style=flat-square&color=1E8E1E" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/@eigenpal/sdk"><img src="https://img.shields.io/npm/dm/@eigenpal/sdk?style=flat-square&color=1E8E1E" alt="Monthly npm downloads" /></a>
+  <a href="https://github.com/eigenpal/sdk-typescript/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-1E8E1E?style=flat-square&color=1E8E1E" alt="Apache 2.0 license" /></a>
+  <a href="https://docs.eigenpal.com/sdks/typescript"><img src="https://img.shields.io/badge/Docs-1E8E1E?style=flat-square&color=1E8E1E" alt="TypeScript SDK documentation" /></a>
+</p>
+
+# EigenPal TypeScript SDK
 
 Run, evaluate and release EigenPal automations from TypeScript. The SDK shares routes with the CLI. For example, `client.runs.get(run)` corresponds to `eigenpal runs get <run>`. [Inspect triggers and deliveries](./docs/automations.md#inspect-triggers-and-deliveries) for both workflows and agents.
-
-[![npm](https://img.shields.io/npm/v/@eigenpal/sdk?color=3B5BDB&labelColor=555&label=npm)](https://www.npmjs.com/package/@eigenpal/sdk)
-[![license](https://img.shields.io/badge/license-Apache--2.0-3B5BDB?labelColor=555)](https://github.com/eigenpal/sdk-typescript/blob/main/LICENSE)
 
 ## Install
 

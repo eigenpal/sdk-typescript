@@ -75,6 +75,7 @@ import type {
   RunList,
   RunListItem,
   RunsCancelOptions,
+  RunsEvidenceOptions,
   RunsGetOptions,
   RunsListOptions,
   RunsRerunOptions,
@@ -86,6 +87,15 @@ import type {
   VariableSetResponse,
   VariablesListOptions,
   VariablesSetOptions,
+  VerificationDownloadOptions,
+  VerificationEvidenceOptions,
+  VerificationGetOptions,
+  VerificationQueue,
+  VerificationQueues,
+  VerificationQueuesListOptions,
+  VerificationSubmitOptions,
+  VerificationSubmitRunOptions,
+  VerificationTask,
   WebhookCredentials,
   WebhookCredentialStatus,
   WebhookDeliveryList,
@@ -365,6 +375,23 @@ export abstract class RunsResource {
   abstract download(run: never, ...rest: never[]): unknown;
 
   /**
+   * Download lineage, a parsed document or a rendered PDF from a run.
+   *
+   * CLI: `eigenpal runs evidence <run>` · Route: `GET /v1/runs/{id}/evidence`
+   */
+  evidence(run: string, options: RunsEvidenceOptions): Promise<Blob> {
+    return this.core.request<Blob>(
+      'runs.evidence.get',
+      {
+        path: { id: run },
+        query: { artifactId: options.artifactId, sha256: options.sha256 },
+        signal: options.signal,
+      },
+      { binary: true }
+    );
+  }
+
+  /**
    * Cancel a queued, running or waiting run.
    *
    * CLI: `eigenpal runs cancel <run>` · Route: `POST /v1/runs/{id}/cancel`
@@ -620,14 +647,19 @@ export class ReviewsResource {
   list(options: ReviewsListOptions = {}): PagePromise<
     {
       id: string;
-      runId: string;
-      automationId: string;
+      runId: string | null;
+      automationId: string | null;
+      queueId?: string;
+      queueName?: string;
+      assignedTo?: string | null;
+      assignedToName?: string | null;
+      externalId?: string;
       automationName: string;
       project?: {
         id: string;
         slug: string;
       } | null;
-      sourceKind: 'workflow_step' | 'agent_tool';
+      sourceKind: 'workflow_step' | 'agent_tool' | 'external' | 'past_run';
       sourceLabel: string;
       status: 'pending' | 'approved' | 'rejected' | 'cancelled';
       requiredCount: number;
@@ -656,14 +688,19 @@ export class ReviewsResource {
     return this.core.page<
       {
         id: string;
-        runId: string;
-        automationId: string;
+        runId: string | null;
+        automationId: string | null;
+        queueId?: string;
+        queueName?: string;
+        assignedTo?: string | null;
+        assignedToName?: string | null;
+        externalId?: string;
         automationName: string;
         project?: {
           id: string;
           slug: string;
         } | null;
-        sourceKind: 'workflow_step' | 'agent_tool';
+        sourceKind: 'workflow_step' | 'agent_tool' | 'external' | 'past_run';
         sourceLabel: string;
         status: 'pending' | 'approved' | 'rejected' | 'cancelled';
         requiredCount: number;
@@ -693,6 +730,7 @@ export class ReviewsResource {
       {
         query: {
           automation: options.automation,
+          queueId: options.queueId,
           status: options.status,
           waitingBefore: options.waitingBefore,
           limit: options.limit,
@@ -743,7 +781,7 @@ export class ReviewsResource {
   }
 
   /**
-   * Approve a review task so its run continues. A human gate: only when you were asked to.
+   * Approve a review task so a run that waits on it continues. A human gate: only when you were asked to.
    *
    * CLI: `eigenpal reviews approve <task>` · Route: `POST /v1/reviews/{taskId}/approve`
    */
@@ -756,7 +794,7 @@ export class ReviewsResource {
   }
 
   /**
-   * Reject a review task; its run ends as failed.
+   * Reject a review task; a run that waits on it ends as failed.
    *
    * CLI: `eigenpal reviews reject <task>` · Route: `POST /v1/reviews/{taskId}/reject`
    */
@@ -781,6 +819,144 @@ export class ReviewsResource {
     return this.core.request<Blob>(
       'humanReviews.files.content.get',
       { path: { taskId: task, fileId: file }, signal: options.signal },
+      { binary: true }
+    );
+  }
+}
+
+export class VerificationQueuesResource {
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    void impls;
+  }
+
+  /**
+   * The verification queues you can use, and the Studio page that manages each.
+   *
+   * CLI: `eigenpal verification queues list` · Route: `GET /v1/verification/queues`
+   *
+   * Answers a page; iterate it (`for await`) for every item.
+   */
+  list(
+    options: VerificationQueuesListOptions = {}
+  ): PagePromise<VerificationQueue, VerificationQueues> {
+    return this.core.page<VerificationQueue, VerificationQueues>(
+      'verification.queues.list',
+      {
+        query: { includeArchived: options.archived },
+        project: options.project,
+        signal: options.signal,
+      },
+      { project: 'query', list: { key: 'data', paging: 'none' } }
+    );
+  }
+}
+
+export class VerificationResource {
+  readonly queues: VerificationQueuesResource;
+
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    this.queues = new VerificationQueuesResource(core, impls);
+  }
+
+  /**
+   * Send a record to a queue for a person to check.
+   *
+   * CLI: `eigenpal verification submit <queue> <record|@file|->` · Route: `POST /v1/verification/tasks`
+   */
+  submit(
+    queueId: string,
+    data: Record<string, unknown> | unknown[],
+    options: VerificationSubmitOptions
+  ): Promise<VerificationTask> {
+    return this.core.request<VerificationTask>('verification.tasks.create', {
+      body: {
+        queueId: queueId,
+        data: data,
+        fields: options.fields,
+        documents: options.documents,
+        lineage: options.lineage,
+        idempotencyKey: options.idempotencyKey,
+        assignedTo: options.assignedTo,
+        externalId: options.externalId,
+        files: options.files,
+      },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Send the output of a finished run to a queue for a person to check. The run stays as it is.
+   *
+   * CLI: `eigenpal verification submit-run <queue> <run>` · Route: `POST /v1/verification/tasks/from-run`
+   */
+  submitRun(
+    queueId: string,
+    runId: string,
+    options: VerificationSubmitRunOptions
+  ): Promise<VerificationTask> {
+    return this.core.request<VerificationTask>('verification.tasks.fromRun', {
+      body: {
+        queueId: queueId,
+        runId: runId,
+        idempotencyKey: options.idempotencyKey,
+        assignedTo: options.assignedTo,
+        externalId: options.externalId,
+      },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * The decision on a record you submitted: its status, and the corrected data once decided.
+   *
+   * CLI: `eigenpal verification get <task>` · Route: `GET /v1/verification/tasks/{taskId}`
+   *
+   * Waits with `wait: true` (`timeoutMs`, default 30 minutes).
+   */
+  get(task: string, options: VerificationGetOptions = {}): Promise<VerificationTask> {
+    return this.core.request<VerificationTask>(
+      'verification.tasks.get',
+      { path: { taskId: task }, signal: options.signal },
+      {
+        wait: {
+          enabled: options.wait ?? false,
+          poll: 'verification.tasks.get',
+          field: 'status',
+          final: ['approved', 'rejected', 'cancelled'],
+          timeoutMs: options.timeoutMs,
+        },
+      }
+    );
+  }
+
+  /**
+   * Download a document of a record you submitted.
+   *
+   * CLI: `eigenpal verification download <task> <file>` · Route: `GET /v1/verification/tasks/{taskId}/files/{fileId}/content`
+   */
+  download(task: string, file: string, options: VerificationDownloadOptions = {}): Promise<Blob> {
+    return this.core.request<Blob>(
+      'verification.tasks.files.content.get',
+      { path: { taskId: task, fileId: file }, signal: options.signal },
+      { binary: true }
+    );
+  }
+
+  /**
+   * Download the lineage of a record: where each value came from and who changed it.
+   *
+   * CLI: `eigenpal verification evidence <task> <source|result>` · Route: `GET /v1/verification/tasks/{taskId}/evidence/{kind}`
+   */
+  evidence(task: string, kind: string, options: VerificationEvidenceOptions = {}): Promise<Blob> {
+    return this.core.request<Blob>(
+      'verification.tasks.evidence.get',
+      { path: { taskId: task, kind: kind }, signal: options.signal },
       { binary: true }
     );
   }
@@ -1266,6 +1442,7 @@ export abstract class EigenPalClientBase {
   readonly releases: ReleasesResource;
   readonly datasets: DatasetsResource;
   readonly reviews: ReviewsResource;
+  readonly verification: VerificationResource;
   readonly variables: VariablesResource;
   readonly webhooks: WebhooksResource;
   readonly models: ModelsResource;
@@ -1284,6 +1461,7 @@ export abstract class EigenPalClientBase {
     this.releases = new ReleasesResource(core, impls);
     this.datasets = new DatasetsResource(core, impls);
     this.reviews = new ReviewsResource(core, impls);
+    this.verification = new VerificationResource(core, impls);
     this.variables = new VariablesResource(core, impls);
     this.webhooks = new WebhooksResource(core, impls);
     this.models = new ModelsResource(core, impls);

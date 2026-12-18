@@ -1,5 +1,15 @@
 # @eigenpal/sdk
 
+## 1.2.0
+
+### Minor Changes
+
+- e6afb61: The TypeScript and Python clients can submit tasks to Verification, wait for a decision and download the original or reviewed lineage. They also expose parser and extractor runs, evidence downloads and confidence calibration for experiments. Binary evidence is returned as a Blob in TypeScript and bytes in Python.
+
+### Patch Changes
+
+- 01e7fb4: The EigenPal CLI and SDK READMEs now show the latest published versions and link directly to each package's documentation and license.
+
 ## 1.1.0
 
 ### Minor Changes

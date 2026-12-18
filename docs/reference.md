@@ -18,6 +18,8 @@ Methods with a CLI equivalent list the command and use the same route. Methods r
 - [`client.routes`](#clientroutes)
 - [`client.runs`](#clientruns)
 - [`client.variables`](#clientvariables)
+- [`client.verification`](#clientverification)
+- [`client.verification.queues`](#clientverificationqueues)
 - [`client.webhooks`](#clientwebhooks)
 - [`client.webhooks.signingSecret`](#clientwebhookssigningSecret)
 - [`client.webhooks.verifyToken`](#clientwebhooksverifyToken)
@@ -106,7 +108,7 @@ Project: from the client (`project` option to override).
 | ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `search`   |          | Part of the name or description, ignoring case.                                                                         |
 | `name`     |          | Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row. |
-| `kind`     |          | Only workflows or only agents.                                                                                          |
+| `kind`     |          | Filter by automation kind.                                                                                              |
 | `folderId` |          | Only what is directly in this folder, or in none (`top`). Omitted: every folder.                                        |
 | `status`   |          | `active` (which includes `disabled`), `archived`, or `all`.                                                             |
 | `limit`    |          | Maximum number of automations to return. Default 50.                                                                    |
@@ -407,6 +409,7 @@ Project: from the client (`project` option to override).
 | Option          | Required | Description                                                                                                                                                                                                |
 | --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `automation`    |          | Only tasks of this automation, by name or id. A name is read in `project` when given. An automation the caller cannot see matches nothing.                                                                 |
+| `queueId`       |          | Only tasks of this verification queue. When combined with automation, both filters must match and the source must be visible.                                                                              |
 | `status`        |          | Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. |
 | `waitingBefore` |          |                                                                                                                                                                                                            |
 | `limit`         |          |                                                                                                                                                                                                            |
@@ -434,7 +437,7 @@ CLI: `eigenpal reviews set <task> <path> <value|@file|->` · Route: `PUT /v1/rev
 
 ### `client.reviews.approve(task, { ...options })`
 
-Approve a review task so its run continues. A human gate: only when you were asked to.
+Approve a review task so a run that waits on it continues. A human gate: only when you were asked to.
 
 CLI: `eigenpal reviews approve <task>` · Route: `POST /v1/reviews/{taskId}/approve`
 
@@ -444,7 +447,7 @@ CLI: `eigenpal reviews approve <task>` · Route: `POST /v1/reviews/{taskId}/appr
 
 ### `client.reviews.reject(task, { ...options })`
 
-Reject a review task; its run ends as failed.
+Reject a review task; a run that waits on it ends as failed.
 
 CLI: `eigenpal reviews reject <task>` · Route: `POST /v1/reviews/{taskId}/reject`
 
@@ -512,7 +515,7 @@ Project: from the client (`project` option to override).
 | Option                | Required | Description                                                                                                                                                                                                                                                                                  |
 | --------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tag`                 |          | Only runs carrying any of these tags (exact, case-sensitive). Repeat the key per tag.                                                                                                                                                                                                        |
-| `kind`                |          | Only workflow runs or only agent runs.                                                                                                                                                                                                                                                       |
+| `kind`                |          | Filter by the definition that ran, including a parser or an extractor.                                                                                                                                                                                                                       |
 | `automation`          |          | Only runs of these automations, by name or id. With `project`, only that project's; an id of another project matches no run.                                                                                                                                                                 |
 | `state`               |          | Only runs that stand in one of these states.                                                                                                                                                                                                                                                 |
 | `trigger`             |          | Only runs started by one of these triggers.                                                                                                                                                                                                                                                  |
@@ -571,6 +574,17 @@ Download the output files of a run (all of them without paths), or an input file
 
 CLI: `eigenpal runs download <run> [path]...` · Route: `GET /v1/runs/{id}/artifacts` · Hand-written
 
+### `client.runs.evidence(run, { ...options })`
+
+Download lineage, a parsed document or a rendered PDF from a run.
+
+CLI: `eigenpal runs evidence <run>` · Route: `GET /v1/runs/{id}/evidence`
+
+| Option       | Required | Description                                                      |
+| ------------ | -------- | ---------------------------------------------------------------- |
+| `artifactId` | yes      | Opaque reference in lineage, parsed, or documents[].rendered.    |
+| `sha256`     |          | SHA-256 supplied with the evidence reference. Required for JSON. |
+
 ### `client.runs.cancel(run, { ...options })`
 
 Cancel a queued, running or waiting run.
@@ -628,6 +642,72 @@ Delete a variable.
 CLI: `eigenpal variables delete <NAME>` · Route: `DELETE /v1/variables/{name}`
 
 Project: from the client (`project` option to override).
+
+## client.verification
+
+### `client.verification.submit(queueId, data, { ...options })`
+
+Send a record to a queue for a person to check.
+
+CLI: `eigenpal verification submit <queue> <record|@file|->` · Route: `POST /v1/verification/tasks`
+
+| Option           | Required | Description                                                                                                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fields`         |          |                                                                                                                                                                |
+| `documents`      |          |                                                                                                                                                                |
+| `lineage`        |          |                                                                                                                                                                |
+| `idempotencyKey` | yes      |                                                                                                                                                                |
+| `assignedTo`     |          | Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. |
+| `externalId`     |          |                                                                                                                                                                |
+| `files`          |          |                                                                                                                                                                |
+
+### `client.verification.submitRun(queueId, runId, { ...options })`
+
+Send the output of a finished run to a queue for a person to check. The run stays as it is.
+
+CLI: `eigenpal verification submit-run <queue> <run>` · Route: `POST /v1/verification/tasks/from-run`
+
+| Option           | Required | Description                                                                                                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idempotencyKey` | yes      |                                                                                                                                                                |
+| `assignedTo`     |          | Signed-in Studio sessions only. A reviewer can claim their own task and a queue manager can assign an eligible reviewer. Omit when submitting with an API key. |
+| `externalId`     |          |                                                                                                                                                                |
+
+### `client.verification.get(task, { ...options })`
+
+The decision on a record you submitted: its status, and the corrected data once decided.
+
+CLI: `eigenpal verification get <task>` · Route: `GET /v1/verification/tasks/{taskId}`
+
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
+
+### `client.verification.download(task, file, { ...options })`
+
+Download a document of a record you submitted.
+
+CLI: `eigenpal verification download <task> <file>` · Route: `GET /v1/verification/tasks/{taskId}/files/{fileId}/content`
+
+### `client.verification.evidence(task, kind, { ...options })`
+
+Download the lineage of a record: where each value came from and who changed it.
+
+CLI: `eigenpal verification evidence <task> <source|result>` · Route: `GET /v1/verification/tasks/{taskId}/evidence/{kind}`
+
+## client.verification.queues
+
+### `client.verification.queues.list({ ...options })`
+
+The verification queues you can use, and the Studio page that manages each.
+
+CLI: `eigenpal verification queues list` · Route: `GET /v1/verification/queues`
+
+Returns a page (`items`, `nextCursor`); iterate it for every item.
+
+Project: from the client (`project` option to override).
+
+| Option     | Required | Description |
+| ---------- | -------- | ----------- |
+| `archived` |          |             |
 
 ## client.webhooks
 
