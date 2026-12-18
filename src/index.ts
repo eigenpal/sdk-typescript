@@ -12,6 +12,7 @@
  */
 export {
   EigenPalClient,
+  type AnonymizeOptions,
   type EigenPalOptions,
   type EvalOptions,
   type LifecycleOptions,
@@ -41,5 +42,13 @@ export type {
   StreamFactoryFileInput,
 } from './lib/files.js';
 export type { Page, PagePromise } from './page.js';
-export type { DatasetsReviews, EmailServers, Experiments, Files, Runs } from './resources.js';
+export type {
+  AnonymizeBatches,
+  AnonymizeFile,
+  DatasetsReviews,
+  EmailServers,
+  Experiments,
+  Files,
+  Runs,
+} from './resources.js';
 export type { UploadOptions } from './upload-file.js';

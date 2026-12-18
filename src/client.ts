@@ -7,6 +7,7 @@ import { Core, readEnv, type CoreOptions } from './core.js';
 import { EigenPalError } from './errors.js';
 import { EigenPalClientBase } from './generated/resources.gen.js';
 import type {
+  AnonymizerBatch,
   AutomationDetail,
   CreatedProjectRelease,
   ExperimentDetail,
@@ -29,7 +30,14 @@ import {
   type FileInput,
 } from './lib/files.js';
 import { DEFAULT_MULTIPART_MAX_BYTES, keysRequiringPreUpload } from './lib/upload-limits.js';
-import { RESOURCE_IMPLS, runSettled, waitUntil } from './resources.js';
+import {
+  addAnonymizerFiles,
+  batchSettled,
+  RESOURCE_IMPLS,
+  runSettled,
+  waitUntil,
+  type AnonymizeFile,
+} from './resources.js';
 import { uploadFile } from './upload-file.js';
 
 export interface EigenPalOptions extends CoreOptions {
@@ -380,6 +388,32 @@ export class EigenPalClient extends EigenPalClientBase {
     }
     return next;
   }
+
+  /**
+   * Replace personal data in documents with realistic fake values: a new
+   * private batch with these files, for a person to review in Studio before
+   * the copies are downloaded (`anonymizeBatches.download`). Answers the batch
+   * with its documents; with `wait`, once nothing is queued or anonymizing.
+   *
+   * CLI: `eigenpal anonymize <path>...` · Route: `POST /v1/tools/anonymize/batches`
+   */
+  async anonymize(
+    files: AnonymizeFile | AnonymizeFile[],
+    options: AnonymizeOptions = {}
+  ): Promise<AnonymizerBatch> {
+    const created = await this.core.request<{ id: string }>('tools.anonymize.batches.create', {
+      body: { name: options.name, keepOriginalNames: options.keepOriginalNames },
+      signal: options.signal,
+    });
+    await addAnonymizerFiles(this.core, created.id, files, options.signal);
+    const read = () =>
+      this.core.request<AnonymizerBatch>('tools.anonymize.batches.get', {
+        path: { batchId: created.id },
+        signal: options.signal,
+      });
+    if (!options.wait) return read();
+    return waitUntil(this.core, read, batchSettled, options);
+  }
 }
 
 /** Seconds the server holds a run start before answering `202`. */
@@ -395,6 +429,18 @@ function parseAddress(text: string): { project?: string; automation: string; ver
     automation: path.slice(slash + 1),
     ...(at < 0 ? {} : { version: text.slice(at + 1) }),
   };
+}
+
+export interface AnonymizeOptions {
+  /** Name of the batch; default a dated name. */
+  name?: string;
+  /** Name downloaded copies after the original files. */
+  keepOriginalNames?: boolean;
+  /** Wait until every document is anonymized (or failed). */
+  wait?: boolean;
+  /** How long to wait (default 30 minutes); then `EigenPalTimeoutError` with `.record`. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /** Poll a release or promotion operation until it ends (not for a dry run, which answers a plan). */

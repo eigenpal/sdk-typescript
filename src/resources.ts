@@ -6,6 +6,7 @@
 import { DEFAULT_WAIT_TIMEOUT_MS, type Core } from './core.js';
 import { EigenPalError, EigenPalNotFoundError, EigenPalTimeoutError } from './errors.js';
 import {
+  AnonymizeBatchesResource as AnonymizeBatchesBase,
   DatasetsReviewsResource as DatasetsReviewsBase,
   EmailServersResource as EmailServersBase,
   ExperimentsResource as ExperimentsBase,
@@ -14,6 +15,8 @@ import {
   type ResourceImpls,
 } from './generated/resources.gen.js';
 import type {
+  AnonymizerBatch,
+  AnonymizerDocument,
   DatasetReviewDetail,
   DatasetReviewInboxList,
   EmailServer,
@@ -27,7 +30,7 @@ import type {
   RunEventsResponse,
   File as UploadedFile,
 } from './generated/types.gen.js';
-import type { FileInput } from './lib/files.js';
+import { isFileInput, resolveFileBlob, type FileInput } from './lib/files.js';
 import { uploadFile, type UploadOptions } from './upload-file.js';
 
 type Signal = { signal?: AbortSignal };
@@ -264,7 +267,112 @@ export class Files extends FilesBase {
   }
 }
 
+/**
+ * One file for the anonymizer: a file input, or one with the name and folder
+ * it gets in the batch (`relativePath` keeps the folder in the download).
+ */
+export type AnonymizeFile =
+  | FileInput
+  | { file: FileInput; filename?: string; relativePath?: string };
+
+/** Document states that end an anonymizer wait. */
+const ANONYMIZER_SETTLED = new Set(['ready', 'reviewed', 'failed']);
+/** Nothing in the batch is queued or anonymizing any more. */
+export const batchSettled = (batch: AnonymizerBatch) =>
+  batch.documents.every((d) => ANONYMIZER_SETTLED.has(String(d.status)));
+
+/** Upload files into a batch, one request each, in order (the order is their position). */
+export async function addAnonymizerFiles(
+  core: Core,
+  batch: string,
+  files: AnonymizeFile | AnonymizeFile[],
+  signal?: AbortSignal
+): Promise<AnonymizerDocument[]> {
+  const list = Array.isArray(files) ? files : [files];
+  const added: AnonymizerDocument[] = [];
+  for (const entry of list) {
+    const wrapped = !isFileInput(entry) && typeof entry === 'object' && entry && 'file' in entry;
+    const { file, filename, relativePath } = wrapped
+      ? (entry as { file: FileInput; filename?: string; relativePath?: string })
+      : { file: entry as FileInput, filename: undefined, relativePath: undefined };
+    const { blob, filename: inferred } = await resolveFileBlob(file);
+    const form = new FormData();
+    form.append('file', blob, filename ?? inferred);
+    if (filename) form.append('filename', filename);
+    if (relativePath) form.append('relativePath', relativePath);
+    added.push(
+      await core.request<AnonymizerDocument>('tools.anonymize.documents.create', {
+        path: { batchId: batch },
+        body: form,
+        signal,
+      })
+    );
+  }
+  return added;
+}
+
+export class AnonymizeBatches extends AnonymizeBatchesBase {
+  /**
+   * A batch and its documents. With `wait`, polls until no document is queued
+   * or anonymizing (each is then ready, reviewed or failed).
+   */
+  async get(batch: string, options: Wait & Signal = {}): Promise<AnonymizerBatch> {
+    const read = () =>
+      this.core.request<AnonymizerBatch>('tools.anonymize.batches.get', {
+        path: { batchId: batch },
+        signal: options.signal,
+      });
+    if (!options.wait) return read();
+    return waitUntil(this.core, read, batchSettled, options);
+  }
+
+  /**
+   * Add files to one of your batches. Each file is one request; a refused
+   * file (413 `file_too_large`, 415 `unsupported_type`, 409 `batch_full`)
+   * throws, and the files before it stay in the batch.
+   */
+  add(
+    batch: string,
+    files: AnonymizeFile | AnonymizeFile[],
+    options: Signal = {}
+  ): Promise<AnonymizerDocument[]> {
+    return addAnonymizerFiles(this.core, batch, files, options.signal);
+  }
+
+  /**
+   * The anonymized copies of a batch as one zip, reviewed ones only unless
+   * `includeUnreviewed`; or one document's copy with `document`. Nothing
+   * reviewed yet answers 409 `nothing_to_download` (`EigenPalConflictError`).
+   */
+  download(
+    batch: string,
+    options: { document?: string; includeUnreviewed?: boolean } & Signal = {}
+  ): Promise<Blob> {
+    if (options.document) {
+      return this.core.request<Blob>(
+        'tools.anonymize.documents.download',
+        {
+          path: { batchId: batch, documentId: options.document },
+          query: options.includeUnreviewed ? { unreviewed: 'true' } : undefined,
+          signal: options.signal,
+        },
+        { binary: true }
+      );
+    }
+    return this.core.request<Blob>(
+      'tools.anonymize.batches.download',
+      {
+        path: { batchId: batch },
+        query: options.includeUnreviewed ? { include: 'unreviewed' } : undefined,
+        signal: options.signal,
+      },
+      { binary: true }
+    );
+  }
+}
+
 export const RESOURCE_IMPLS: ResourceImpls = {
+  AnonymizeBatchesResource: AnonymizeBatches,
   RunsResource: Runs,
   ExperimentsResource: Experiments,
   DatasetsReviewsResource: DatasetsReviews,

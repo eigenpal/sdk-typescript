@@ -68,6 +68,94 @@ export type AgentEvaluatorConfigResponse = {
   outputSchema: Record<string, unknown> | null;
 };
 
+export type AnonymizerBatch = {
+  id: string;
+  name: string;
+  ownerId: string | null;
+  keepOriginalNames: boolean;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  documentCount: number;
+  totalBytes: number;
+  counts: {
+    queued: number;
+    anonymizing: number;
+    ready: number;
+    reviewed: number;
+    failed: number;
+  };
+  quality: {
+    proposed: number;
+    kept: number;
+    reverted: number;
+    boxes: number;
+  };
+  documents: AnonymizerDocument[];
+};
+
+export type AnonymizerBatchSummary = {
+  id: string;
+  name: string | null;
+  ownerId: string | null;
+  keepOriginalNames: boolean;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  documentCount: number;
+  totalBytes: number;
+  counts: {
+    queued: number;
+    anonymizing: number;
+    ready: number;
+    reviewed: number;
+    failed: number;
+  };
+  quality: {
+    proposed: number;
+    kept: number;
+    reverted: number;
+    boxes: number;
+  };
+};
+
+export type AnonymizerDocument = {
+  id: string;
+  batchId: string;
+  position: number;
+  filename: string;
+  relativePath: string | null;
+  format: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'text';
+  contentType: string;
+  sizeBytes: number;
+  status: 'queued' | 'anonymizing' | 'ready' | 'reviewed' | 'failed';
+  revision: number;
+  progress: {
+    valuesFound: number;
+    window: number;
+    windows: number;
+  } | null;
+  scanned: boolean | null;
+  stats: {
+    editCount: number;
+    editsByType: Record<string, number>;
+    warnings: number;
+    model: string | null;
+    windows: number;
+  } | null;
+  quality: {
+    proposed: number;
+    kept: number;
+    reverted: number;
+    boxes: number;
+  } | null;
+  error: string | null;
+  errorKind: 'input' | 'transient' | 'timeout' | 'credits' | 'module_off' | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
 export type ApiErrorEnvelope = {
   /** One stable snake_case word to branch on: the route's own code (approval_required, not_live, …) or the default of the HTTP status (validation_failed, key_rejected, not_signed_in, forbidden, not_found, conflict, too_large, rate_limited, server_error). */
   code: string;
@@ -116,6 +204,8 @@ export type AuthCheckResponse = {
     | 'promotion'
     | 'studio_editing'
     | 'process_discovery'
+    | 'anonymizer'
+    | 'playground'
   >;
   /** The project a project API key is limited to; null for an organization-wide key. */
   project: {
@@ -3170,6 +3260,21 @@ export type TestEmailServerResponse =
       error: string;
     };
 
+export type ToolsAnonymizeBatchesCreateBody = {
+  name?: string;
+  keepOriginalNames?: boolean;
+};
+
+export type ToolsAnonymizeBatchesListResponse = {
+  data: AnonymizerBatchSummary[];
+  nextCursor: string | null;
+};
+
+export type ToolsAnonymizeBatchesUpdateBody = {
+  name?: string;
+  keepOriginalNames?: boolean;
+};
+
 export type Variable = {
   id: string;
   name: string;
@@ -4063,6 +4168,24 @@ export interface EmailServersDeleteOptions {
   signal?: AbortSignal;
 }
 
+export interface AnonymizeBatchesListOptions {
+  /** `me` (default): your own batches. `all`: every batch in the organization, metadata only (needs `anonymizer.manage`; names of other people's batches are null). */
+  owner?: 'me' | 'all';
+  /** Maximum number of batches to return (1 to 100). */
+  limit?: number;
+  /** The `nextCursor` of the page before. */
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export interface AnonymizeBatchesRerunOptions {
+  signal?: AbortSignal;
+}
+
+export interface AnonymizeBatchesDeleteOptions {
+  signal?: AbortSignal;
+}
+
 export interface RoutesListOptions {
   signal?: AbortSignal;
 }
@@ -4120,6 +4243,16 @@ export interface FilesDownloadOptions {
 }
 
 export interface FilesDeleteOptions {
+  signal?: AbortSignal;
+}
+
+export interface AnonymizeBatchesUpdateOptions {
+  name?: string;
+  keepOriginalNames?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface AnonymizeBatchesDocumentsDeleteOptions {
   signal?: AbortSignal;
 }
 

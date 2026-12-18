@@ -2,6 +2,14 @@
 
 /** The types of the public SDK surface. */
 export type {
+  AnonymizeBatchesDeleteOptions,
+  AnonymizeBatchesDocumentsDeleteOptions,
+  AnonymizeBatchesListOptions,
+  AnonymizeBatchesRerunOptions,
+  AnonymizeBatchesUpdateOptions,
+  AnonymizerBatch,
+  AnonymizerBatchSummary,
+  AnonymizerDocument,
   ApiCallOptions,
   ApiErrorEnvelope,
   ApiErrorIssue,
@@ -148,6 +156,7 @@ export type {
   RunsRerunOptions,
   StatusOptions,
   TestEmailServerResponse,
+  ToolsAnonymizeBatchesListResponse,
   Variable,
   VariableList,
   VariableSetResponse,

@@ -5,6 +5,8 @@
 Methods with a CLI equivalent list the command and use the same route. Methods return the route's body; the types are in the generated types module.
 
 - [`client`](#client)
+- [`client.anonymizeBatches`](#clientanonymizeBatches)
+- [`client.anonymizeBatches.documents`](#clientanonymizeBatchesdocuments)
 - [`client.automations`](#clientautomations)
 - [`client.automations.email`](#clientautomationsemail)
 - [`client.datasets.reviews`](#clientdatasetsreviews)
@@ -86,11 +88,90 @@ Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes
 
 Project: from the client (`project` option to override).
 
+### `client.anonymize({ ...options })`
+
+Replace personal data in documents with realistic fake values, as a new batch to review in Studio.
+
+CLI: `eigenpal anonymize <path>...` · Route: `POST /v1/tools/anonymize/batches` · Hand-written
+
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
+
 ### `client.api(method, path, { query, body })`
 
 Call the REST API with your sign-in and print the response body. For everything without a command.
 
 CLI: `eigenpal api <METHOD> <path>`
+
+## client.anonymizeBatches
+
+### `client.anonymizeBatches.list({ ...options })`
+
+Your anonymizer batches, newest first, with their status and expiry.
+
+CLI: `eigenpal anonymize-batches list` · Route: `GET /v1/tools/anonymize/batches`
+
+Returns a page (`items`, `nextCursor`); iterate it for every item.
+
+| Option   | Required | Description                                                                                                                                                    |
+| -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`  |          | `me` (default): your own batches. `all`: every batch in the organization, metadata only (needs `anonymizer.manage`; names of other people's batches are null). |
+| `limit`  |          | Maximum number of batches to return (1 to 100).                                                                                                                |
+| `cursor` |          | The `nextCursor` of the page before.                                                                                                                           |
+
+### `client.anonymizeBatches.get(batch, { ...options })`
+
+A batch and its documents: status, values found and what the reviewer changed (quality).
+
+CLI: `eigenpal anonymize-batches get <batch>` · Route: `GET /v1/tools/anonymize/batches/{batchId}` · Hand-written
+
+Waits with `wait: true`; `timeoutMs` (default 30 minutes).
+
+### `client.anonymizeBatches.add(batch, { ...options })`
+
+Add files or folders to one of your batches.
+
+CLI: `eigenpal anonymize-batches add <batch> <path>...` · Route: `POST /v1/tools/anonymize/batches/{batchId}/documents` · Hand-written
+
+### `client.anonymizeBatches.download(batch, { ...options })`
+
+Download the anonymized copies of a batch: reviewed ones by default.
+
+CLI: `eigenpal anonymize-batches download <batch>` · Route: `GET /v1/tools/anonymize/batches/{batchId}/download` · Hand-written
+
+### `client.anonymizeBatches.rerun(batch, document, { ...options })`
+
+Anonymize one document again. Discards the reviewer's changes on it.
+
+CLI: `eigenpal anonymize-batches rerun <batch> <document>` · Route: `POST /v1/tools/anonymize/batches/{batchId}/documents/{documentId}/rerun`
+
+### `client.anonymizeBatches.delete(batch, { ...options })`
+
+Delete a batch and every file in it now, before it expires.
+
+CLI: `eigenpal anonymize-batches delete <batch>` · Route: `DELETE /v1/tools/anonymize/batches/{batchId}`
+
+### `client.anonymizeBatches.update(batch, { ...options })`
+
+Update anonymizer batch
+
+Renames a batch or changes how downloads are named; Studio does this from the batch switcher.
+
+Route: `PATCH /v1/tools/anonymize/batches/{batchId}`
+
+| Option              | Required | Description |
+| ------------------- | -------- | ----------- |
+| `name`              |          |             |
+| `keepOriginalNames` |          |             |
+
+## client.anonymizeBatches.documents
+
+### `client.anonymizeBatches.documents.delete(batch, document, { ...options })`
+
+Delete anonymizer document
+
+Removes one document from a batch; Studio does this from the document list.
+
+Route: `DELETE /v1/tools/anonymize/batches/{batchId}/documents/{documentId}`
 
 ## client.automations
 

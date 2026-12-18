@@ -2,8 +2,22 @@
 
 import type { Core } from '../core.js';
 import type { PagePromise } from '../page.js';
-import type { DatasetsReviews, EmailServers, Experiments, Files, Runs } from '../resources.js';
 import type {
+  AnonymizeBatches,
+  DatasetsReviews,
+  EmailServers,
+  Experiments,
+  Files,
+  Runs,
+} from '../resources.js';
+import type {
+  AnonymizeBatchesDeleteOptions,
+  AnonymizeBatchesDocumentsDeleteOptions,
+  AnonymizeBatchesListOptions,
+  AnonymizeBatchesRerunOptions,
+  AnonymizeBatchesUpdateOptions,
+  AnonymizerBatchSummary,
+  AnonymizerDocument,
   ApiCallOptions,
   AutomationDetail,
   AutomationEmailAddress,
@@ -81,6 +95,7 @@ import type {
   RunsRerunOptions,
   StatusOptions,
   TestEmailServerResponse,
+  ToolsAnonymizeBatchesListResponse,
   Variable,
   VariableList,
   VariablesDeleteOptions,
@@ -116,6 +131,7 @@ export interface ResourceImpls {
   ExperimentsResource: new (core: Core, impls: ResourceImpls) => Experiments;
   DatasetsReviewsResource: new (core: Core, impls: ResourceImpls) => DatasetsReviews;
   EmailServersResource: new (core: Core, impls: ResourceImpls) => EmailServers;
+  AnonymizeBatchesResource: new (core: Core, impls: ResourceImpls) => AnonymizeBatches;
   FilesResource: new (core: Core, impls: ResourceImpls) => Files;
 }
 
@@ -1313,6 +1329,133 @@ export abstract class EmailServersResource {
   }
 }
 
+export class AnonymizeBatchesDocumentsResource {
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    void impls;
+  }
+
+  /**
+   * Delete anonymizer document
+   *
+   * Removes one document from a batch; Studio does this from the document list.
+   *
+   * Route: `DELETE /v1/tools/anonymize/batches/{batchId}/documents/{documentId}`
+   */
+  delete(
+    batch: string,
+    document: string,
+    options: AnonymizeBatchesDocumentsDeleteOptions = {}
+  ): Promise<null> {
+    return this.core.request<null>('tools.anonymize.documents.delete', {
+      path: { batchId: batch, documentId: document },
+      signal: options.signal,
+    });
+  }
+}
+
+export abstract class AnonymizeBatchesResource {
+  readonly documents: AnonymizeBatchesDocumentsResource;
+
+  constructor(
+    protected readonly core: Core,
+    impls: ResourceImpls
+  ) {
+    this.documents = new AnonymizeBatchesDocumentsResource(core, impls);
+  }
+
+  /**
+   * Your anonymizer batches, newest first, with their status and expiry.
+   *
+   * CLI: `eigenpal anonymize-batches list` · Route: `GET /v1/tools/anonymize/batches`
+   *
+   * Answers a page; iterate it (`for await`) for every item.
+   */
+  list(
+    options: AnonymizeBatchesListOptions = {}
+  ): PagePromise<AnonymizerBatchSummary, ToolsAnonymizeBatchesListResponse> {
+    return this.core.page<AnonymizerBatchSummary, ToolsAnonymizeBatchesListResponse>(
+      'tools.anonymize.batches.list',
+      {
+        query: { owner: options.owner, limit: options.limit, cursor: options.cursor },
+        signal: options.signal,
+      },
+      { list: { key: 'data', paging: 'cursor' } }
+    );
+  }
+
+  /**
+   * A batch and its documents: status, values found and what the reviewer changed (quality).
+   *
+   * CLI: `eigenpal anonymize-batches get <batch>` · Route: `GET /v1/tools/anonymize/batches/{batchId}`
+   *
+   * Waits with `wait: true` (`timeoutMs`, default 30 minutes).
+   */
+  abstract get(batch: never, ...rest: never[]): unknown;
+
+  /**
+   * Add files or folders to one of your batches.
+   *
+   * CLI: `eigenpal anonymize-batches add <batch> <path>...` · Route: `POST /v1/tools/anonymize/batches/{batchId}/documents`
+   */
+  abstract add(batch: never, ...rest: never[]): unknown;
+
+  /**
+   * Download the anonymized copies of a batch: reviewed ones by default.
+   *
+   * CLI: `eigenpal anonymize-batches download <batch>` · Route: `GET /v1/tools/anonymize/batches/{batchId}/download`
+   */
+  abstract download(batch: never, ...rest: never[]): unknown;
+
+  /**
+   * Anonymize one document again. Discards the reviewer's changes on it.
+   *
+   * CLI: `eigenpal anonymize-batches rerun <batch> <document>` · Route: `POST /v1/tools/anonymize/batches/{batchId}/documents/{documentId}/rerun`
+   */
+  rerun(
+    batch: string,
+    document: string,
+    options: AnonymizeBatchesRerunOptions = {}
+  ): Promise<AnonymizerDocument> {
+    return this.core.request<AnonymizerDocument>('tools.anonymize.documents.rerun', {
+      path: { batchId: batch, documentId: document },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Delete a batch and every file in it now, before it expires.
+   *
+   * CLI: `eigenpal anonymize-batches delete <batch>` · Route: `DELETE /v1/tools/anonymize/batches/{batchId}`
+   */
+  delete(batch: string, options: AnonymizeBatchesDeleteOptions = {}): Promise<null> {
+    return this.core.request<null>('tools.anonymize.batches.delete', {
+      path: { batchId: batch },
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * Update anonymizer batch
+   *
+   * Renames a batch or changes how downloads are named; Studio does this from the batch switcher.
+   *
+   * Route: `PATCH /v1/tools/anonymize/batches/{batchId}`
+   */
+  update(
+    batch: string,
+    options: AnonymizeBatchesUpdateOptions = {}
+  ): Promise<AnonymizerBatchSummary> {
+    return this.core.request<AnonymizerBatchSummary>('tools.anonymize.batches.update', {
+      path: { batchId: batch },
+      body: { name: options.name, keepOriginalNames: options.keepOriginalNames },
+      signal: options.signal,
+    });
+  }
+}
+
 export class RoutesResource {
   constructor(
     protected readonly core: Core,
@@ -1447,6 +1590,7 @@ export abstract class EigenPalClientBase {
   readonly webhooks: WebhooksResource;
   readonly models: ModelsResource;
   readonly emailServers: EmailServers;
+  readonly anonymizeBatches: AnonymizeBatches;
   readonly routes: RoutesResource;
   readonly files: Files;
 
@@ -1466,6 +1610,7 @@ export abstract class EigenPalClientBase {
     this.webhooks = new WebhooksResource(core, impls);
     this.models = new ModelsResource(core, impls);
     this.emailServers = new impls.EmailServersResource(core, impls);
+    this.anonymizeBatches = new impls.AnonymizeBatchesResource(core, impls);
     this.routes = new RoutesResource(core, impls);
     this.files = new impls.FilesResource(core, impls);
   }
@@ -1531,6 +1676,15 @@ export abstract class EigenPalClientBase {
    * Waits by default (`timeoutMs`, default 30 minutes).
    */
   abstract rollback(...rest: never[]): unknown;
+
+  /**
+   * Replace personal data in documents with realistic fake values, as a new batch to review in Studio.
+   *
+   * CLI: `eigenpal anonymize <path>...` · Route: `POST /v1/tools/anonymize/batches`
+   *
+   * Waits with `wait: true` (`timeoutMs`, default 30 minutes).
+   */
+  abstract anonymize(...rest: never[]): unknown;
 
   /**
    * Call the REST API with your sign-in and print the response body. For everything without a command.

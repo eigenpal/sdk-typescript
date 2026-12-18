@@ -1,5 +1,11 @@
 # @eigenpal/sdk
 
+## 1.2.1
+
+### Minor Changes
+
+- 3ba890d: The TypeScript and Python SDKs can anonymize documents: `client.anonymize(files)` creates a batch to review in Studio, and `client.anonymizeBatches` (`client.anonymize_batches` in Python) lists, reads, waits for, extends, downloads, reruns, renames and deletes batches. Available where the `anonymizer` module is on; otherwise they answer 404 `anonymizer_disabled`.
+
 ## 1.2.0
 
 ### Minor Changes

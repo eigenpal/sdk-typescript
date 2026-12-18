@@ -156,6 +156,47 @@ export const OPERATIONS = {
   'runs.start': { method: 'POST', path: '/v1/runs', idempotent: false },
   'runs.steps.get': { method: 'GET', path: '/v1/runs/{id}/steps/{stepId}' },
   'runs.trace.get': { method: 'GET', path: '/v1/runs/{id}/trace' },
+  'tools.anonymize.batches.create': {
+    method: 'POST',
+    path: '/v1/tools/anonymize/batches',
+    idempotent: false,
+  },
+  'tools.anonymize.batches.delete': {
+    method: 'DELETE',
+    path: '/v1/tools/anonymize/batches/{batchId}',
+  },
+  'tools.anonymize.batches.download': {
+    method: 'GET',
+    path: '/v1/tools/anonymize/batches/{batchId}/download',
+  },
+  'tools.anonymize.batches.get': { method: 'GET', path: '/v1/tools/anonymize/batches/{batchId}' },
+  'tools.anonymize.batches.list': { method: 'GET', path: '/v1/tools/anonymize/batches' },
+  'tools.anonymize.batches.update': {
+    method: 'PATCH',
+    path: '/v1/tools/anonymize/batches/{batchId}',
+  },
+  'tools.anonymize.documents.create': {
+    method: 'POST',
+    path: '/v1/tools/anonymize/batches/{batchId}/documents',
+    idempotent: false,
+  },
+  'tools.anonymize.documents.delete': {
+    method: 'DELETE',
+    path: '/v1/tools/anonymize/batches/{batchId}/documents/{documentId}',
+  },
+  'tools.anonymize.documents.download': {
+    method: 'GET',
+    path: '/v1/tools/anonymize/batches/{batchId}/documents/{documentId}/download',
+  },
+  'tools.anonymize.documents.get': {
+    method: 'GET',
+    path: '/v1/tools/anonymize/batches/{batchId}/documents/{documentId}',
+  },
+  'tools.anonymize.documents.rerun': {
+    method: 'POST',
+    path: '/v1/tools/anonymize/batches/{batchId}/documents/{documentId}/rerun',
+    idempotent: false,
+  },
   'variables.delete': { method: 'DELETE', path: '/v1/variables/{name}' },
   'variables.list': { method: 'GET', path: '/v1/variables' },
   'variables.set': { method: 'PUT', path: '/v1/variables/{name}' },
