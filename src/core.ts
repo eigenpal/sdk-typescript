@@ -307,8 +307,7 @@ export class Core {
       if (!response.ok) {
         assertApiHost(response);
         const envelope = (await response.json().catch(() => undefined)) as
-          | ApiErrorEnvelope
-          | undefined;
+          ApiErrorEnvelope | undefined;
         throw errorFromResponse(
           response.status,
           envelope,

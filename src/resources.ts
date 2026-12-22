@@ -272,8 +272,7 @@ export class Files extends FilesBase {
  * it gets in the batch (`relativePath` keeps the folder in the download).
  */
 export type AnonymizeFile =
-  | FileInput
-  | { file: FileInput; filename?: string; relativePath?: string };
+  FileInput | { file: FileInput; filename?: string; relativePath?: string };
 
 /** Document states that end an anonymizer wait. */
 const ANONYMIZER_SETTLED = new Set(['ready', 'reviewed', 'failed']);

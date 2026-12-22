@@ -88,11 +88,7 @@ export interface NodeReadableStream extends AsyncIterable<unknown> {
 
 /** Any value the SDK accepts as a "file" workflow input. */
 export type FileInput =
-  | Blob
-  | FileDescriptor
-  | PathFileInput
-  | StreamFactoryFileInput
-  | NodeReadableStream;
+  Blob | FileDescriptor | PathFileInput | StreamFactoryFileInput | NodeReadableStream;
 
 /**
  * Attach a filename (and optional MIME type) to raw bytes. The escape hatch
