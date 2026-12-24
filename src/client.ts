@@ -42,7 +42,7 @@ import { uploadFile } from './upload-file.js';
 
 export interface EigenPalOptions extends CoreOptions {
   /**
-   * API key from Settings > API Keys. Defaults to `EIGENPAL_API_KEY`.
+   * API key from Developer > API Keys. Defaults to `EIGENPAL_API_KEY`.
    */
   apiKey?: string;
   /** API base URL. Defaults to `EIGENPAL_BASE_URL`, then `https://api.eigenpal.com`. */

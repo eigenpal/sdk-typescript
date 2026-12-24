@@ -1,5 +1,17 @@
 # @eigenpal/sdk
 
+## 1.3.0
+
+### Patch Changes
+
+- 17dd748: `eigenpal anonymize`, `eigenpal anonymize-batches add` and the SDKs add documents up to 25 MB on EigenPal Cloud. Before, files over 4.5 MB were refused there.
+- c6263fd: The help and the bundled docs match what the commands do: `eigenpal init` says which servers host projects on EigenPal Git, setting a secret from a file is shown as `eigenpal variables set NAME @file --secret`, and the SDK guide says to name the project of the workflow or agent you run. The SDK error for a missing or invalid API key names the right place in Studio: Developer → API Keys.
+- 934dbe9: Errors a new project meets early say what helps. When a build fails on EigenPal's side, `eigenpal run`, `eval` and `status` say so, give the reason, and suggest trying again instead of fixing your source. `eigenpal release` does the same for the build of a merged branch, and builds it again. `eigenpal check <name>` suggests an eval only when there are examples, and otherwise how to add one from a run. `eigenpal automations get` explains how to add an evaluator to an agent, and a refused connection to your own computer first asks whether EigenPal is running there.
+
+  The project status names the cause of a failed build: `failureCause` is `project`, `eigenpal` or `other`.
+
+- 3eacf68: `eigenpal datasets add --from-run` now writes the corrections approved in Verification. It wrote the uncorrected output before, without saying so. It warns about corrections that are missing from the example, also when they were made in a review step you cannot open. When two corrections of a run differ, nothing is written until you name the right one with the new `--verification` flag. When you cannot read an approved verification, nothing is written either.
+
 ## 1.2.1
 
 ### Minor Changes

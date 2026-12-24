@@ -29,6 +29,7 @@ import {
   shouldAbortHttpChunkedUploadSession,
   uploadHttpChunks,
 } from './lib/upload-app-chunked.js';
+import { multipartFileByteBudget } from './lib/upload-limits.js';
 import {
   annotateMultipartCompleteFailure,
   annotatePresignedPutCompleteFailure,
@@ -77,6 +78,118 @@ export async function uploadFile(
 ): Promise<UploadedFile> {
   const signal = options.signal;
   const source = await resolveUploadableSource(file, options.filename);
+  return sendSource(core, source, options, {
+    stored: (uploadId) =>
+      core.request<UploadedFile>('files.uploads.complete', {
+        path: { uploadId },
+        body: {},
+        signal,
+      }),
+    // `multipart`: small files go as one form to POST /v1/files.
+    fits: async () => {
+      const form = new FormData();
+      form.append('file', await source.asBlob(), source.filename);
+      if (options.purpose) form.append('purpose', options.purpose);
+      const uploaded = await core.request<UploadedFile>('files.create', { body: form, signal });
+      options.onProgress?.(source.size, source.size);
+      return uploaded;
+    },
+  });
+}
+
+/**
+ * Send a form with one file to a route that takes the file as `file` or, when it does not fit in
+ * one request to this server (EigenPal Cloud takes 4.5 MB), as the `uploadId` of an upload session
+ * that is sent but not completed. The server says which: a server without a request limit, and one
+ * that does not know `uploadId` here, get the file in the request.
+ */
+export async function sendFormWithFile<T>(
+  core: Core,
+  file: { blob: Blob; filename: string; maxBytes: number },
+  fields: Record<string, string>,
+  send: (form: FormData) => Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  const { blob, filename, maxBytes } = file;
+  const formOf = (extra: Record<string, string>) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries({ ...fields, ...extra })) form.append(name, value);
+    return form;
+  };
+  const inRequest = () => {
+    const form = formOf({});
+    form.append('file', blob, filename);
+    return send(form);
+  };
+  // Over the route's own limit there is nothing to gain from an upload.
+  if (blob.size <= multipartFileByteBudget()! || blob.size > maxBytes) return inRequest();
+
+  const uploadId = await uploadTemporaryFile(core, blob, filename, signal);
+  if (uploadId === null) return inRequest();
+  try {
+    return await send(formOf({ uploadId, filename }));
+  } catch (error) {
+    await abortUpload(core, uploadId);
+    // What servers up to 1.2 answer: they do not know `uploadId` on this route.
+    if (error instanceof EigenPalError && error.status === 400 && error.message === 'Missing file')
+      return inRequest();
+    throw error;
+  }
+}
+
+/** Document types the upload route knows by their extension. */
+const KNOWN_EXTENSIONS = new Set(
+  'pdf docx pptx xlsx txt csv tsv md markdown json html htm xml yaml yml eml'.split(' ')
+);
+/** Text files it does not know: they are uploaded as `text/plain`. */
+const PLAIN_TEXT_EXTENSIONS = new Set(['text', 'log', 'jsonl', 'ndjson']);
+const TEXT_TYPE = /^(text\/|application\/(xml|yaml|x-ndjson)\b)/i;
+
+/**
+ * Send a file to storage without completing the session, so it never becomes a file of the
+ * organization, and answer its `uploadId`; null when the server takes the file in one request. The
+ * session does not get the file's name, only its type.
+ */
+async function uploadTemporaryFile(
+  core: Core,
+  blob: Blob,
+  filename: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const extension = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase() ?? '';
+  const known = KNOWN_EXTENSIONS.has(extension);
+  const plain = !known && (PLAIN_TEXT_EXTENSIONS.has(extension) || TEXT_TYPE.test(blob.type));
+  const source = await resolveUploadableSource(
+    plain ? new Blob([blob], { type: 'text/plain' }) : blob,
+    known ? `document.${extension}` : plain ? 'document.txt' : 'document'
+  );
+  return sendSource<string | null>(
+    core,
+    source,
+    { signal },
+    {
+      stored: async (uploadId) => uploadId,
+      fits: async () => null,
+    }
+  );
+}
+
+const abortUpload = (core: Core, uploadId: string) =>
+  core
+    .request('files.uploads.abort', {
+      path: { uploadId },
+      signal: AbortSignal.timeout(UPLOAD_ABORT_CLEANUP_TIMEOUT_MS),
+    })
+    .catch(() => undefined);
+
+/** Send the bytes the way the server says. `stored` ends a session whose bytes are in storage. */
+async function sendSource<T>(
+  core: Core,
+  source: ResolvedUploadSource,
+  options: UploadOptions,
+  end: { stored: (uploadId: string) => Promise<T>; fits: () => Promise<T> }
+): Promise<T> {
+  const signal = options.signal;
   const negotiation = await core.request<FileUploadNegotiation>('files.uploads.create', {
     body: {
       filename: source.filename,
@@ -87,15 +200,7 @@ export async function uploadFile(
     },
     signal,
   });
-  const complete = (uploadId: string) =>
-    core.request<UploadedFile>('files.uploads.complete', { path: { uploadId }, body: {}, signal });
-  const abort = (uploadId: string) =>
-    core
-      .request('files.uploads.abort', {
-        path: { uploadId },
-        signal: AbortSignal.timeout(UPLOAD_ABORT_CLEANUP_TIMEOUT_MS),
-      })
-      .catch(() => undefined);
+  const abort = (uploadId: string) => abortUpload(core, uploadId);
 
   if (negotiation.transport === 'presigned_multipart') {
     if (!source.replayable) throw new Error(ONE_SHOT('multipart'));
@@ -134,7 +239,7 @@ export async function uploadFile(
         },
       });
       partsReady = true;
-      return await complete(uploadId);
+      return await end.stored(uploadId);
     } catch (error) {
       if (shouldAbortMultipartUploadSession({ partsReady })) {
         await abort(uploadId);
@@ -171,7 +276,7 @@ export async function uploadFile(
         },
       });
       chunksReady = true;
-      return await complete(uploadId);
+      return await end.stored(uploadId);
     } catch (error) {
       if (shouldAbortHttpChunkedUploadSession({ chunksReady })) {
         await abort(uploadId);
@@ -203,19 +308,13 @@ export async function uploadFile(
       throw error;
     }
     try {
-      return await complete(uploadId);
+      return await end.stored(uploadId);
     } catch (error) {
       throw annotatePresignedPutCompleteFailure(uploadId, error);
     }
   }
 
-  // `multipart`: small files go as one form to POST /v1/files.
-  const form = new FormData();
-  form.append('file', await source.asBlob(), source.filename);
-  if (options.purpose) form.append('purpose', options.purpose);
-  const uploaded = await core.request<UploadedFile>('files.create', { body: form, signal });
-  options.onProgress?.(source.size, source.size);
-  return uploaded;
+  return end.fits();
 }
 
 const ONE_SHOT = (kind: string) =>

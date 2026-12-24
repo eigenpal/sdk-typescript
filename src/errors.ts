@@ -39,7 +39,7 @@ export class EigenPalAuthError extends EigenPalError {
     super(
       said(
         envelope,
-        'Invalid or missing API key. Generate one at studio.eigenpal.com → Settings → API Keys; ' +
+        'Invalid or missing API key. Generate one at studio.eigenpal.com → Developer → API Keys; ' +
           'pass it as `new EigenPalClient({ apiKey })` or set EIGENPAL_API_KEY.'
       ),
       { status: 401, envelope }

@@ -1651,7 +1651,7 @@ export abstract class EigenPalClientBase {
   abstract eval(automation: never, ...rest: never[]): unknown;
 
   /**
-   * Release this branch: it is built, merged only when the build passes (it never waits for evals), goes live and is tagged; its evals then score the live build.
+   * Release this branch: it is built, merged only when the build passes (it never waits for evals), goes live and is tagged; on GitHub and GitLab its evals then score the live build.
    *
    * CLI: `eigenpal release <patch|minor|major|X.Y.Z>` · Route: `POST /v1/projects/{id}/releases`
    *

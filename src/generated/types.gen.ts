@@ -1405,6 +1405,8 @@ export type FileUploadCreateBody = {
   size: number;
   purpose?: 'run_input';
   idempotencyKey?: string;
+  /** Always start an upload session, also for a file small enough for a multipart request. */
+  separate?: boolean;
 };
 
 export type FileUploadNegotiation =
@@ -1949,6 +1951,8 @@ export type ProjectStatus = {
       activatedAt: string | null;
       /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
       error: string | null;
+      /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
+      failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
     /** The build that is live, when it is not the latest one. */
     appliedBuild: {
@@ -1966,6 +1970,8 @@ export type ProjectStatus = {
       activatedAt: string | null;
       /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
       error: string | null;
+      /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
+      failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
     /** The latest build is live. */
     live: boolean;
@@ -2052,6 +2058,8 @@ export type ProjectStatus = {
       activatedAt: string | null;
       /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
       error: string | null;
+      /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
+      failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
     previewed: boolean;
     /** No build yet: the project already previews `previewLimit` branches. */
@@ -2583,6 +2591,8 @@ export type ReviewTaskDetail = {
   instructions: string | null;
   completedBy: string | null;
   outcomeReason: string | null;
+  /** Delivery of the decision to the webhook of the queue. Omitted before the decision and when the queue had no webhook. */
+  delivery?: VerificationDelivery;
   /** Optional lineage@1 document resolved from the extract sidecar. Omitted when missing or unreadable. Validate with @openparser/lineage. */
   lineage?: Record<string, unknown>;
   /** Optional ParsedDocument resolved from the extract sidecar. Omitted when missing or unreadable. Validate with @openparser/schema. */
@@ -2837,6 +2847,13 @@ export type RunExample = {
   /** `expected.json`: the reviewer's corrected output when there is one, else the run's output; null when there is neither. */
   expected: unknown;
   expectedSource: 'review' | 'output' | 'none';
+  /** The approved verification the expected output comes from; null when it is none. */
+  verificationTaskId: string | null;
+  /** Corrections that are missing from the example, and what to do: `verification_open`, `verification_rejected`, `verification_outdated`, `verification_hidden`, `review_step_hidden`, `review_corrections_not_applied`, `review_corrections_differ`, `review_incorrect`, `corrected_files_missing` or `corrected_files_unmatched`. */
+  warnings: Array<{
+    code: string;
+    message: string;
+  }>;
   /** `meta.json`; null: write none. When a reviewer changed values in a review step of the run, its `review` fixture holds those edits (`simulate.edits` by step path), so an eval completes the review the same way. */
   meta: unknown;
   files: Array<{
@@ -3343,6 +3360,19 @@ export type VariableSetResponse = {
     code: 'secret_choice_missing';
     message: string;
   }>;
+};
+
+export type VerificationDelivery = {
+  /** `pending` also while it is being sent, or while it waits for its next attempt. */
+  state: 'pending' | 'succeeded' | 'failed' | 'cancelled';
+  attempts: number;
+  /** The HTTP status the receiver answered last. */
+  status: number | null;
+  /** Why the last attempt did not arrive: `http`, `transport`, `payload_too_large`, or `unbound` while the webhook is not configured. */
+  error: string | null;
+  failedAt: string | null;
+  /** Whether you may send the decision again: you manage the queue or submitted it. */
+  mayResend: boolean;
 };
 
 export type VerificationQueue = {

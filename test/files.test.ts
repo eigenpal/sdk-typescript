@@ -1153,6 +1153,153 @@ describe('multipart file upload', () => {
   });
 });
 
+describe('anonymizer documents over the request limit of EigenPal Cloud', () => {
+  const MB = 1024 * 1024;
+
+  /** Adds one document; answers the form fields each documents request had, and the other calls. */
+  async function add(
+    transport: 'http_chunked' | 'multipart' | 'presigned_put',
+    respond: (form: FormData) => Response,
+    size = 8 * MB,
+    { filename = 'Žiadosť.pdf', type = 'application/pdf' } = {}
+  ) {
+    const forms: Record<string, unknown>[] = [];
+    const calls: string[] = [];
+    const client = new EigenPalClient({
+      apiKey: 'eg_test',
+      baseUrl: 'http://localhost:3000',
+      maxRetries: 0,
+      fetch: async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input.toString(), init);
+        const path = new URL(request.url).pathname;
+        if (path.endsWith('/batches/anb_1/documents')) {
+          const form = await request.formData();
+          const file = form.get('file');
+          forms.push({ ...Object.fromEntries(form), ...(file && { file: (file as File).size }) });
+          return respond(form);
+        }
+        if (path === '/v1/files/uploads') {
+          const asked = (await request.json()) as { filename: string; contentType: string };
+          calls.push(`create ${asked.filename} ${asked.contentType}`);
+          if (transport === 'presigned_put')
+            return Response.json({
+              transport,
+              uploadId: 'fup_1',
+              fileId: 'file_1',
+              method: 'PUT',
+              url: 'https://storage.example/pending',
+              headers: { 'content-type': asked.contentType },
+              completeUrl: '/v1/files/uploads/fup_1/complete',
+              expiresAt: '2026-08-04T10:00:00.000Z',
+              maxFileSizeBytes: 100 * MB,
+            });
+          return Response.json(
+            transport === 'multipart'
+              ? { transport, url: '/v1/files', maxFileSizeBytes: 100 * MB }
+              : {
+                  transport,
+                  uploadId: 'fup_1',
+                  fileId: 'file_1',
+                  chunkSizeBytes: 4 * MB,
+                  chunkCount: 2,
+                  chunksUrl: '/v1/files/uploads/fup_1/chunks',
+                  completeUrl: '/v1/files/uploads/fup_1/complete',
+                  expiresAt: '2026-08-04T10:00:00.000Z',
+                  maxFileSizeBytes: 100 * MB,
+                }
+          );
+        }
+        calls.push(`${request.method} ${path.replace('/v1/files/uploads/', '')}`);
+        const chunk = path.match(/\/chunks\/(\d+)$/);
+        return Response.json(
+          chunk ? { accepted: true, chunkIndex: Number(chunk[1]), size: 4 * MB } : {}
+        );
+      },
+    });
+    const file = new Blob([new Uint8Array(size)], { type });
+    const result = await client.anonymizeBatches
+      .add('anb_1', [{ file, filename, relativePath: 'a/b' }])
+      .catch((error: Error) => error);
+    return { result, forms, calls };
+  }
+  const added = () => Response.json({ id: 'and_1' }, { status: 201 });
+  const refuse = (status: number, message: string) =>
+    Response.json({ code: 'refused', message }, { status });
+
+  test('go to storage first and are added by their upload, which stays uncompleted', async () => {
+    const { result, forms, calls } = await add('http_chunked', added);
+    expect(result).toEqual([{ id: 'and_1' }] as never);
+    expect(forms).toEqual([{ relativePath: 'a/b', uploadId: 'fup_1', filename: 'Žiadosť.pdf' }]);
+    expect(calls).toEqual([
+      'create document.pdf application/pdf',
+      'PUT fup_1/chunks/0',
+      'PUT fup_1/chunks/1',
+    ]);
+  });
+
+  test('go to storage over a signed URL, as on EigenPal Cloud', async () => {
+    const originalFetch = globalThis.fetch;
+    const puts: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { url, bytes } = await consumeFetchPutBody(input, init);
+      puts.push(`${url} ${bytes}`);
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+    try {
+      const { result, forms, calls } = await add('presigned_put', added);
+      expect(result).toEqual([{ id: 'and_1' }] as never);
+      expect(puts).toEqual([`https://storage.example/pending ${8 * MB}`]);
+      expect(forms).toEqual([{ relativePath: 'a/b', uploadId: 'fup_1', filename: 'Žiadosť.pdf' }]);
+      expect(calls).toEqual(['create document.pdf application/pdf']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('upload any text file as a type that the upload route takes', async () => {
+    for (const [filename, type, asked] of [
+      ['calendar.ics', 'text/calendar', 'create document.txt text/plain'],
+      ['server.log', 'application/octet-stream', 'create document.txt text/plain'],
+      ['export', 'application/x-ndjson', 'create document.txt text/plain'],
+      ['page.html', 'text/html', 'create document.html text/html'],
+      ['.pdf', 'application/octet-stream', 'create document.pdf application/octet-stream'],
+      ['Zmluva.Novak', 'application/pdf', 'create document application/pdf'],
+    ] as const) {
+      const { forms, calls } = await add('http_chunked', added, 8 * MB, { filename, type });
+      expect(calls[0]).toBe(asked);
+      expect(forms[0]!.filename).toBe(filename);
+    }
+  });
+
+  test('go in the request when the server takes them, and so do small ones and those over 25 MB', async () => {
+    const large = await add('multipart', added);
+    expect(large.forms).toEqual([{ filename: 'Žiadosť.pdf', relativePath: 'a/b', file: 8 * MB }]);
+    for (const size of [1 * MB, 26 * MB]) {
+      const { forms, calls } = await add('http_chunked', added, size);
+      expect(forms).toEqual([{ filename: 'Žiadosť.pdf', relativePath: 'a/b', file: size }]);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  test('go in the request to a server that does not know uploadId, without leaving the upload', async () => {
+    const { result, forms, calls } = await add('http_chunked', (form) =>
+      form.get('file') ? added() : refuse(400, 'Missing file')
+    );
+    expect(result).toEqual([{ id: 'and_1' }] as never);
+    expect(forms.at(-1)).toEqual({ filename: 'Žiadosť.pdf', relativePath: 'a/b', file: 8 * MB });
+    expect(calls.at(-1)).toBe('DELETE fup_1');
+  });
+
+  test('a refused document deletes the upload and is not sent again', async () => {
+    const { result, forms, calls } = await add('http_chunked', () =>
+      refuse(400, 'The batch is full.')
+    );
+    expect((result as Error).message).toContain('The batch is full.');
+    expect(forms).toHaveLength(1);
+    expect(calls.at(-1)).toBe('DELETE fup_1');
+  });
+});
+
 describe('request timeout', () => {
   test('a caller abort signal does not switch the request timeout off', async () => {
     // A server that never answers until the request is aborted.

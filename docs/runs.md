@@ -1,5 +1,7 @@
 # Runs
 
+The name of a workflow or agent belongs to a project. Set `project` on the client (or `EIGENPAL_PROJECT`), pass `{ project }` for one call, or write `project/name`. Only a project API key implies its project.
+
 ```ts
 // Start and wait for the outcome: the answer is the `Run`.
 const run = await client.run('invoice-extract', { language: 'en', document: { path: './a.pdf' } });

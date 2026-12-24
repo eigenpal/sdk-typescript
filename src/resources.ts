@@ -31,7 +31,7 @@ import type {
   File as UploadedFile,
 } from './generated/types.gen.js';
 import { isFileInput, resolveFileBlob, type FileInput } from './lib/files.js';
-import { uploadFile, type UploadOptions } from './upload-file.js';
+import { sendFormWithFile, uploadFile, type UploadOptions } from './upload-file.js';
 
 type Signal = { signal?: AbortSignal };
 type Wait = { wait?: boolean; timeoutMs?: number };
@@ -274,6 +274,9 @@ export class Files extends FilesBase {
 export type AnonymizeFile =
   FileInput | { file: FileInput; filename?: string; relativePath?: string };
 
+/** Largest document the anonymizer takes. */
+const ANONYMIZER_MAX_BYTES = 25 * 1024 * 1024;
+
 /** Document states that end an anonymizer wait. */
 const ANONYMIZER_SETTLED = new Set(['ready', 'reviewed', 'failed']);
 /** Nothing in the batch is queued or anonymizing any more. */
@@ -295,16 +298,19 @@ export async function addAnonymizerFiles(
       ? (entry as { file: FileInput; filename?: string; relativePath?: string })
       : { file: entry as FileInput, filename: undefined, relativePath: undefined };
     const { blob, filename: inferred } = await resolveFileBlob(file);
-    const form = new FormData();
-    form.append('file', blob, filename ?? inferred);
-    if (filename) form.append('filename', filename);
-    if (relativePath) form.append('relativePath', relativePath);
     added.push(
-      await core.request<AnonymizerDocument>('tools.anonymize.documents.create', {
-        path: { batchId: batch },
-        body: form,
-        signal,
-      })
+      await sendFormWithFile(
+        core,
+        { blob, filename: filename ?? inferred, maxBytes: ANONYMIZER_MAX_BYTES },
+        { ...(filename && { filename }), ...(relativePath && { relativePath }) },
+        (form) =>
+          core.request<AnonymizerDocument>('tools.anonymize.documents.create', {
+            path: { batchId: batch },
+            body: form,
+            signal,
+          }),
+        signal
+      )
     );
   }
   return added;

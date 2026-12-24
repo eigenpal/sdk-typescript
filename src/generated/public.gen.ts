@@ -163,6 +163,7 @@ export type {
   VariablesDeleteOptions,
   VariablesListOptions,
   VariablesSetOptions,
+  VerificationDelivery,
   VerificationDownloadOptions,
   VerificationEvidenceOptions,
   VerificationGetOptions,

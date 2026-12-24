@@ -21,7 +21,7 @@ Run, evaluate and release EigenPal automations from TypeScript. The SDK shares r
 npm i @eigenpal/sdk
 ```
 
-Requires a TypeScript-aware runtime: Bun, Deno, Node 22+ (native TS), `tsx`, Next.js, Vite, or any modern bundler. Get an API key in Studio under **Settings > API Keys**.
+Requires Node.js 22 or later, Bun or Deno, and works with any modern bundler. The package is an ES module. Create an API key in Studio under **Developer > API Keys**.
 
 ## Quick start
 
