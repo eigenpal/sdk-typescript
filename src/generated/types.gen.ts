@@ -2072,6 +2072,7 @@ export type ProjectStatus = {
     workflows: Array<{
       id: string;
       name: string;
+      description: string | null;
       documentKind?: 'parser' | 'extractor';
     }>;
     /** The agents of the branch's previewed build the caller can open, by name. Each runs at the build's commit (`<agent>@<branch>`), also before it has ever been live. */
@@ -2643,7 +2644,7 @@ export type Run = {
   humanReview?: RunHumanReviewSummary | null;
   /** On a run read (`GET /runs/{id}`): every human review of the run, oldest first, with its decision, reviewer and time. The approval trail stays after the run ends. Omitted on list rows. */
   humanReviews?: RunHumanReviewTrailEntry[];
-  /** Structured processing failure, independent of the HTTP response status. Includes control.fail statusCode and step when known. Present on ended runs; null when no error is recorded. Absent while in flight. */
+  /** Structured processing failure, independent of the HTTP response status. Includes control.fail statusCode, reason, details and step when known. Present on ended runs; null when no error is recorded. Absent while in flight. */
   error?: RunError | null;
   /** Succeeded runs only. Per-automation business result, not a generic schema. Absent until then. */
   output?: Record<string, unknown> | null;
@@ -2802,6 +2803,10 @@ export type RunError = {
   message: string;
   /** HTTP-style business code configured by control.fail, not the API response status. Absent for untyped failures. */
   statusCode?: number;
+  /** Business reason code the workflow gave with its rejection, such as WRONG_DOCUMENT_TYPE. Defined by the workflow, not by EigenPal. Absent when the workflow gave none. */
+  reason?: string;
+  /** Small structured data the workflow gave with its rejection. Its shape is defined by the workflow and it may hold document data. Absent when the workflow gave none. */
+  details?: Record<string, unknown>;
   /** Name of the control.fail step that rejected the run, when known. */
   step?: string;
   /** Whether another attempt might succeed. Does not schedule a retry. */
@@ -2952,7 +2957,7 @@ export type RunListItem = {
   humanReview?: RunHumanReviewSummary | null;
   /** On a run read (`GET /runs/{id}`): every human review of the run, oldest first, with its decision, reviewer and time. The approval trail stays after the run ends. Omitted on list rows. */
   humanReviews?: RunHumanReviewTrailEntry[];
-  /** Structured processing failure, independent of the HTTP response status. Includes control.fail statusCode and step when known. Present on ended runs; null when no error is recorded. Absent while in flight. */
+  /** Structured processing failure, independent of the HTTP response status. Includes control.fail statusCode, reason, details and step when known. Present on ended runs; null when no error is recorded. Absent while in flight. */
   error?: RunError | null;
 };
 
@@ -3743,7 +3748,7 @@ export interface StatusOptions {
 }
 
 export interface AutomationsListOptions {
-  /** Part of the name or description, ignoring case. */
+  /** Part of the name or description, ignoring case and accents: `prijata` finds `Prijatá`. Exactly that name comes first, then names with it, then descriptions, each by name. Only the first 200 characters count. */
   search?: string;
   /** Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row. */
   name?: string;
@@ -3809,6 +3814,7 @@ export interface RunsListOptions {
   hasReview?: boolean;
   noReview?: boolean;
   hasCorrections?: boolean;
+  /** Only runs whose review note contains this text, ignoring case and accents. */
   reviewNoteContains?: string;
   reviewCreatedAfter?: string;
   reviewCreatedBefore?: string;
@@ -3852,7 +3858,7 @@ export interface RunsCancelOptions {
 }
 
 export interface RunsRerunOptions {
-  /** Version for the new run: `live` (default), `original` (the source run's version), a release (`1.2.3`; a withdrawn release still resolves by its exact number), a range of releases (`^1`, `1.2.x`, `~1.2.3`; the highest release that is not withdrawn), or a 40-character commit sha. */
+  /** Version for the new run: `live` (default; a run of a draft or preview, which is never live, defaults to `original`), `original` (the source run's version), a release (`1.2.3`; a withdrawn release still resolves by its exact number), a range of releases (`^1`, `1.2.x`, `~1.2.3`; the highest release that is not withdrawn), or a 40-character commit sha. */
   version?: string;
   /** Wait until the record is final (default true). */
   wait?: boolean;

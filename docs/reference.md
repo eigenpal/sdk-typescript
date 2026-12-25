@@ -185,15 +185,15 @@ Returns a page (`items`, `nextCursor`); iterate it for every item.
 
 Project: from the client (`project` option to override).
 
-| Option     | Required | Description                                                                                                             |
-| ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `search`   |          | Part of the name or description, ignoring case.                                                                         |
-| `name`     |          | Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row. |
-| `kind`     |          | Filter by automation kind.                                                                                              |
-| `folderId` |          | Only what is directly in this folder, or in none (`top`). Omitted: every folder.                                        |
-| `status`   |          | `active` (which includes `disabled`), `archived`, or `all`.                                                             |
-| `limit`    |          | Maximum number of automations to return. Default 50.                                                                    |
-| `cursor`   |          | The `nextCursor` of the page before.                                                                                    |
+| Option     | Required | Description                                                                                                                                                                                                     |
+| ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search`   |          | Part of the name or description, ignoring case and accents: `prijata` finds `Prijatá`. Exactly that name comes first, then names with it, then descriptions, each by name. Only the first 200 characters count. |
+| `name`     |          | Exactly this name or id. A name finds archived ones too; the live one wins, so with `project` there is at most one row.                                                                                         |
+| `kind`     |          | Filter by automation kind.                                                                                                                                                                                      |
+| `folderId` |          | Only what is directly in this folder, or in none (`top`). Omitted: every folder.                                                                                                                                |
+| `status`   |          | `active` (which includes `disabled`), `archived`, or `all`.                                                                                                                                                     |
+| `limit`    |          | Maximum number of automations to return. Default 50.                                                                                                                                                            |
+| `cursor`   |          | The `nextCursor` of the page before.                                                                                                                                                                            |
 
 ### `client.automations.get(automation, { ...options })`
 
@@ -619,7 +619,7 @@ Project: from the client (`project` option to override).
 | `hasReview`           |          |                                                                                                                                                                                                                                                                                              |
 | `noReview`            |          |                                                                                                                                                                                                                                                                                              |
 | `hasCorrections`      |          |                                                                                                                                                                                                                                                                                              |
-| `reviewNoteContains`  |          |                                                                                                                                                                                                                                                                                              |
+| `reviewNoteContains`  |          | Only runs whose review note contains this text, ignoring case and accents.                                                                                                                                                                                                                   |
 | `reviewCreatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
 | `reviewCreatedBefore` |          |                                                                                                                                                                                                                                                                                              |
 | `reviewUpdatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
@@ -680,9 +680,9 @@ CLI: `eigenpal runs rerun <run>[@<version|range|live|original>]` · Route: `POST
 
 Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
 
-| Option    | Required | Description                                                                                                                                                                                                                                                                            |
-| --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version` |          | Version for the new run: `live` (default), `original` (the source run's version), a release (`1.2.3`; a withdrawn release still resolves by its exact number), a range of releases (`^1`, `1.2.x`, `~1.2.3`; the highest release that is not withdrawn), or a 40-character commit sha. |
+| Option    | Required | Description                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version` |          | Version for the new run: `live` (default; a run of a draft or preview, which is never live, defaults to `original`), `original` (the source run's version), a release (`1.2.3`; a withdrawn release still resolves by its exact number), a range of releases (`^1`, `1.2.x`, `~1.2.3`; the highest release that is not withdrawn), or a 40-character commit sha. |
 
 ## client.variables
 
