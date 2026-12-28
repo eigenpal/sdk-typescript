@@ -1,5 +1,64 @@
 # @eigenpal/sdk
 
+## 1.3.3
+
+### Patch Changes
+
+- 1692a88: The answer of the API key check now includes the key's deploy rights: what it may make live under the organization's release rules.
+- f3a02b6: The builds in a project's status now include `warnings`: what a succeeded build warned about.
+- e4d8c2f: The answer of `runs.cancel` has `cancellation.stoppedRuns`: how many runs the request stopped, the run itself and the runs it started.
+- 74b4b79: The types of a run's usage say whether `input` includes the input read from and written to the cache.
+- aa501b8: `eigenpal release` on GitHub says when it waits for a required check of the pull request (`waiting: pipeline`), and names a required check that did not pass.
+- 4de0a99: `eigenpal release` on GitLab says when it waits for the pipeline of the merge request (`waiting: pipeline`), and what the merge request lacks when GitLab does not merge it, such as a failed pipeline or open threads, instead of asking for an approval that would not help.
+- 53aad3c: `eigenpal webhooks get` shows in `ownerProblem` why every request to a webhook is refused when the person its runs act as left the organization or lost runner access.
+- 2021718: The bundled guides say to enforce GitLab merge trains, so that a release does not merge past them, and name the case where the EigenPal check and its evals hold a release: "Pipelines must succeed" on GitLab, or a required check on GitHub.
+- 3500d13: The examples in `eigenpal run --help` and `eigenpal docs read --help` work as they are printed. The first left out two required inputs and the second named a page that does not exist.
+
+  `eigenpal check` no longer says that an old `tmpl_...` template id stops working in 1.3.0. It still runs, and a later release will remove it.
+
+  The SDK reference says what `promote` and `rollback` wait for. `promote` waits by default until the request into the next environment is open. The version is live there only after a person merges the request. `rollback` has no `wait` option: the earlier build is live when it answers.
+
+- 519409f: The Python SDK accepts an API key with a newline at its end, as read from a file; it failed with an error that printed the key. Both SDKs say that the server is not answering for a 502, 503 or 504 of a gateway, not "internal server error". A file input given as a path or text says how to send the file.
+- e385259: `DatasetExample` has the optional `revision` of the example.
+- 14ddb12: `eigenpal release` that stops because a build failed after the merge names `eigenpal status` and what the server says to do. It named `eigenpal check` before, which finds nothing when the failed build is a newer commit of somebody else.
+- 8a1d201: When the server leaves workflows out of a release plan because you cannot open them, `eigenpal release --dry-run` reads the full list from your clone. The release answer has the field `automationsHidden`.
+- ef875b1: `eigenpal release --ref <commit> --dry-run` shows the tracked branch, and no longer shows `queues  -` when the build has none. `eigenpal rollback <version>` of a release that is live already shows its commit and build. The command that `eigenpal variables set` suggests when it refuses a value keeps your `--project`, `--scope` and other settings, so it sets the same variable.
+- 0a6d3fe: When the server does not answer `eigenpal release`, the command now finds your release by the commit you released. A push to the branch right after it no longer makes the command stop with `already_exists`, and a release that somebody else made in the meantime is not reported as yours, also when it holds your commit.
+- 89bfe02: `client.reviews.list` with an automation's name and a project also lists the reviews of your own draft runs.
+- 9a9e457: The usage of a run has `childRunsHidden` (Python: `child_runs_hidden`) when it also started workflows or agents you cannot open.
+- 72aeb24: `runs.download` takes a folder in `paths` also with a slash at its end, such as `output/`. Its reference now says which files it gives without `paths`.
+- 41d5110: The type of a run has `outputUnavailable`: `true` when a succeeded run has an output that cannot be read at the moment.
+- 72aeb24: `client.api` now answers a file as a file: a `Blob` in TypeScript, `bytes` in Python, for example for one output file of a run or a ZIP of them. Before, it tried to read the file as JSON and failed. In TypeScript, an upload or a run with a path where there is no file now says "File not found" and not that the path is not a file.
+- e79c9dc: The SDK docs show how to read the triggers and deliveries of an automation in another project: pass `project` in every call, also with an automation id. The Python sample that tests an email server now runs as written.
+- 71f1456: The SDK guides now show how to save the output files of a run, handle a failed run, find a run by its tag and read runs page by page.
+- c4622c9: The SDK docs show how to change and approve a human review with code that runs: fields are named by JSON pointer (`/total`) and each change passes the version of the task.
+- 16a06de: A download that the server redirects to file storage no longer takes your own headers there. In the TypeScript and Python SDKs these are `defaultHeaders` (`default_headers`), and in Python also cookies and what your `event_hooks` add. They may hold a token, for example of a gateway. Your API key was never sent to storage. In a browser the redirect is followed by the browser, which decides what it sends.
+- 3ee3d27: Fixes in the TypeScript and Python SDKs:
+  - Following the logs of a run (`runs.logs` with `follow`) gives each event once. Before, it repeated the whole history on every read.
+  - `datasets.reviews.comment` works again. Before, it always answered `400`.
+  - `emailServers.set` (`email_servers.set` in Python) can update an SMTP server without naming `port` and `security`: the stored ones stay. Before, only the first call worked. If you change the host or `security`, name both.
+  - Filters that take several values, such as `state` and `tag` in `runs.list` and `expand` in `runs.get`, also accept a single value in their types: `runs.list({ state: 'failed' })`.
+
+- 9a2f628: TypeScript and Python SDKs:
+  - HTML files download. Before, `files.download`, `runs.download` and the other downloads refused a file whose type is HTML and said that the base URL was wrong.
+  - An error page from a proxy or load balancer in front of EigenPal keeps the error class of its status: 413, 429 and 5xx. Before, it was a plain `EigenPalError` about the base URL.
+
+- 8bb4927: The migration guide of the TypeScript SDK says that `client.automations.move()` is removed, because the name of an automation is its folder in Git. Before, it named an API call that does not exist.
+- 29886e2: When the answer to a call is lost, the TypeScript and Python SDKs no longer send these calls a second time: `datasets.reviews.create`, `webhooks.test`, `emailServers.test` (`email_servers.test` in Python) and `files.upload` of a small file. Before, one call could make two reviews, runs, emails or files. You get the error and can check before you try again.
+- 2fb061b: Python SDK: uploads of large files now use the proxy, certificates and transport you set in `httpx_args`. Before, their bytes ignored these settings, so uploads could fail on networks where only the proxy may reach the internet. If you set your own proxy, certificates or transport, they must be able to reach the storage host too. An upload to storage still never carries your API key or default headers, and your event hooks do not run for it.
+- 2005b1e: The samples of the TypeScript and Python guides name every import they need. The sample that corrects a review passes the amount as a number and no longer fails when no review is waiting.
+- b6b0e48: `run` in the TypeScript and Python SDKs keeps to short timeouts:
+  - With a request timeout of 30 seconds or less on the client, a longer run no longer ends in a timeout error without the id of the run that was started. `run` waits for its outcome as documented.
+  - `run` with a wait timeout under 30 seconds stops waiting when that time is over. Before, it could take 30 seconds longer. Other waits also end on time now, up to 5 seconds earlier than before. The error has the run in `.record`.
+
+- c1f89ad: `emailServers.set` (`email_servers.set` in Python) asks for `security` when you change only the port of an SMTP server to one that rarely goes with the stored `security`, such as port 465 on a `starttls` server. Name `security` to use an unusual pair.
+- fdcbd93: TypeScript SDK: a read whose answer breaks off or stalls halfway is sent again like any other lost answer, and an answer that stalls ends with `EigenPalTimeoutError`. Before, you got a plain `TypeError` or `DOMException` at once. Aborting your `signal` now also ends the pause before a retry, for example a long `Retry-After`.
+- bcc8e71: TypeScript SDK: a file given as `{ size, filename, open }` may answer `open` with a web or Node stream for small files too. Before, only large files could, and a small one failed with "Stream factory returned a non-Blob body".
+- 0b266c7: In both SDKs a file without a name (bytes, `BytesIO`, a stream without a path) is refused before anything is sent, with a message that says how to give it one. Before, it ended in "not JSON serializable", ".file" as an unsupported type, or a failed run. Agents, which take files of any type, got it as `file`: they now need a name too. `anonymize` no longer uploads a wrong document for raw bytes with a `filename` beside them.
+- c4f60e3: In the TypeScript and Python SDKs, `runs.get` with both `expand` and `wait` gives the expanded parts of a run that was still going when you asked. Before, `steps`, `input` and `usage` were missing unless the run had already ended.
+- 9275a8f: `eigenpal status` no longer reports `build_failed` with the advice to run `eigenpal check` when no build failed: a problem of the production branch itself, such as a repository EigenPal cannot read, is `not_live` and its message says what to do.
+- f624e55: `eigenpal webhooks rotate` with `--dry-run`, or before it asks for a yes, now says when the server would refuse the change, for example a secret URL for a webhook that takes only a bearer secret. Before, it showed a plan that could not be applied. The SDKs have the same check as `dryRun`.
+
 ## 1.3.1
 
 ### Minor Changes

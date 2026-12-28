@@ -217,6 +217,8 @@ export type AuthCheckResponse = {
     available: boolean;
     message: string | null;
   };
+  /** What the key may make live: its organization role, narrowed for the Member role by the organization's release rules (Settings > Release rules). Older installations can omit this field. */
+  deployRights?: DeployRights;
 };
 
 export type AutomationDetail = {
@@ -628,12 +630,23 @@ export type CreatedProjectRelease = {
   tag?: string | null;
   commit?: string | null;
   buildId?: string | null;
+  /** Dry run without a branch to land: the build that is live. Send its `buildId` as `planned.live`, and the `commit` of the plan (not of `live`) as `ref`, with the real call to release only what this plan shows. With the step `build`, send `planned.builds` too. */
+  live?: {
+    buildId: string;
+    commit: string;
+  } | null;
   queues?: string[];
   queueChanges?: Array<{
     name: string;
     change: 'added' | 'modified' | 'deleted';
   }>;
-  /** What the release holds: every workflow and agent of the build, each marked changed. Null in a branch dry run whose head is not built yet. */
+  /** How many more items the release covers that the caller cannot open, by kind, and how many of those it removes (`removed`). In a plan, an item that is new in the branch can count here too. They are never named. Left out when there are none. */
+  hidden?: Array<{
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor' | 'queue';
+    count: number;
+    removed?: number;
+  }>;
+  /** What the release holds: the workflows and agents of the build the caller can open, each marked changed. Null when the caller can open none of them, and in a branch dry run whose head is not built yet. */
   automations?: Array<{
     name: string;
     kind: 'workflow' | 'agent' | 'parser' | 'extractor';
@@ -644,9 +657,13 @@ export type CreatedProjectRelease = {
     /** In the release before it but not in this one: the release takes it out (also changed). */
     removed?: boolean;
   }> | null;
+  /** True when `automations` leaves out workflows or agents the caller cannot open, so the list is not all the release holds. */
+  automationsHidden?: boolean;
   release?: ProjectRelease;
   /** False when the commit was numbered already: that release is answered and no second number is made (a dry run says so up front). A bump word, or the same number again, on a commit that has a release always answers it. */
   changed?: boolean;
+  /** Dry run with `head` or `ref`: your release operation that made the release `version` (an exact number) of that commit. Null when there is none, also when somebody else made that release or it was asked for another commit. For a client that got no answer to its release; the plan is then the one of that release, without `branch` and `steps`. */
+  operationId?: string | null;
   /** Branch dry run with the approval step: the branch rule that leaves merging to a person (a ruleset, a protected branch, the token access), so a real call would stop at approval_required. */
   approvalReason?: string | null;
   /** Branch releases: the branch and where it stands against the tracked branch. */
@@ -657,16 +674,19 @@ export type CreatedProjectRelease = {
     ahead: number | null;
     behind: number | null;
   } | null;
-  /** Branch dry run: what a real call would still do. update: the tracked branch moved, so it is merged into the branch first. verify: the commit it merges is built before it merges (left out when that commit built already). approval: the branch rules leave merging to a person. build: the landed commit goes live. */
+  /** Dry run without a branch to land: the branch whose commits go live here (with one, `branch.trackedBranch`). */
+  trackedBranch?: string;
+  /** Dry run: what a real call would still do. Without a branch only when the newest commit has newer examples than what is live: build and tag. For a branch: update: the tracked branch moved, so it is merged into the branch first. verify: the commit it merges is built before it merges (left out when that commit built already). approval: the branch rules leave merging to a person. build: the landed commit goes live. */
   steps?: Array<'update' | 'request' | 'verify' | 'merge' | 'approval' | 'build' | 'tag'>;
   /** GitHub and GitLab branch releases: the request's pull request check (EigenPal / <slug>) as it stands. Shown only: a release merges and numbers whatever it says. Null without a request, or right after the branch was updated. */
   check?: {
     name: string;
     status: 'queued' | 'running' | 'passed' | 'failed' | 'neutral';
+    /** Null too when the caller cannot open every workflow, agent and folder of the project. */
     summary: string | null;
     /** The commit it checks: the branch head (the request head once merged). */
     commit: string;
-    /** Where to read it: the check's details page, else the request. */
+    /** Where to read it: the check's details page, or the request when there is none or it may show a workflow the caller cannot open. */
     url: string;
   } | null;
   /** waiting update: the merge commit that brought the tracked branch into the branch, and how many of its commits it brought; null while the host prepares it. */
@@ -760,6 +780,8 @@ export type DatasetExample = {
   overrides: Record<string, unknown> | null;
   /** Most recent run id created from this example. */
   latestRunId: string | null;
+  /** Changes whenever the input, expected output, files or notes of the example change. Send it with an update to have the update refused when somebody else changed the example meanwhile. Not in lists and not on a deleted example. */
+  revision?: string;
   createdAt?: string;
   updatedAt?: string | null;
 };
@@ -1020,6 +1042,16 @@ export type DeletePromotionRouteResponse = {
   applied: boolean;
 };
 
+export type DeployRights = {
+  previews: boolean;
+  trackedBranch: boolean;
+  anyCommit: boolean;
+  promote: boolean;
+  rollback: boolean;
+  /** True when the organization's release rules take away something the caller's role allows. */
+  restricted: boolean;
+};
+
 export type DraftDatasetFile = {
   /** Whether the file is under `input/` or `expected/` of the example folder. */
   role: 'input' | 'expected';
@@ -1178,7 +1210,7 @@ export type EvalResult = {
   evaluatorType: string;
   /** Automated evaluator score. Do not confuse this with a human review verdict. */
   score: number | null;
-  /** Whether this evaluator passed. */
+  /** Whether this evaluator passed. Null when it has no verdict: it gave no score, only scores, or scored below the pass line in an example that passed, because the pass line is for the example's overall score. */
   passed: boolean | null;
   /** Optional evaluator label. */
   label: string | null;
@@ -1188,7 +1220,7 @@ export type EvalResult = {
   passThreshold: number | null;
   /** Evaluator description. */
   description: string | null;
-  /** Evaluator-specific details. */
+  /** Evaluator-specific details. When a judge scored without seeing everything it was given, `warnings` is a list of sentences that say what. */
   details: unknown;
   /** Evaluator error, when scoring failed. */
   error: string | null;
@@ -1281,7 +1313,7 @@ export type Experiment = {
   failedCount: number;
   /** Runs that failed without their example expecting it: they have no output to grade, so no evaluator ran. */
   erroredCount?: number;
-  /** Runs stopped before they finished (a release merged the pull request mid-eval, or someone cancelled them): not scored, not errors, and left out of the pass rate. */
+  /** Runs stopped before they finished (a release merged the pull request mid-eval, the organization ran out of credits, or someone cancelled them): not scored, not errors, and left out of the pass rate. */
   cancelledCount?: number;
   /** Average automated evaluator score over the examples, an errored example counting as 0 (agent experiments: over the scored runs). */
   avgScore: number | null;
@@ -1344,7 +1376,7 @@ export type ExperimentDetail = {
   failedCount: number;
   /** Runs that failed without their example expecting it: they have no output to grade, so no evaluator ran. */
   erroredCount?: number;
-  /** Runs stopped before they finished (a release merged the pull request mid-eval, or someone cancelled them): not scored, not errors, and left out of the pass rate. */
+  /** Runs stopped before they finished (a release merged the pull request mid-eval, the organization ran out of credits, or someone cancelled them): not scored, not errors, and left out of the pass rate. */
   cancelledCount?: number;
   /** Average automated evaluator score over the examples, an errored example counting as 0 (agent experiments: over the scored runs). */
   avgScore: number | null;
@@ -1357,7 +1389,7 @@ export type ExperimentDetail = {
     id: string;
     /** Where the run stands. */
     state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
-    /** Where the run stands, including grading. `pending` covers queued, running and finished runs still waiting for evaluators; `ungraded` means no evaluator verdict will arrive; `cancelled` means the run stopped before it finished (a release merged its pull request mid-eval, or someone cancelled it), so it is not scored and not counted as a failure. */
+    /** Where the run stands, including grading. `pending` covers queued, running and finished runs still waiting for evaluators; `ungraded` means no evaluator verdict will arrive; `cancelled` means the run stopped before it finished (a release merged its pull request mid-eval, the organization ran out of credits, or someone cancelled it), so it is not scored and not counted as a failure. */
     outcome: 'pending' | 'passed' | 'failed' | 'errored' | 'ungraded' | 'cancelled';
     /** The dataset example it ran, by name. */
     example: string | null;
@@ -1365,7 +1397,7 @@ export type ExperimentDetail = {
     evalScore: number | null;
     /** Persisted aggregate evaluator verdict. */
     evalPassed: boolean | null;
-    /** Why the run failed, for an errored run; null otherwise. */
+    /** Why the run failed, for an errored run, or why it never started, when the organization ran out of credits first; null otherwise. */
     error?: string | null;
     /** True when the evaluation completed a review step of this run without a person: evaluations never wait for a review, they answer it with the edits in the example's meta.json, or unchanged. */
     simulatedReview?: boolean;
@@ -1654,7 +1686,7 @@ export type ProjectOperationStep = {
   /** queued, verifying (a release builds the commit it merges, before it merges), merging, building, approval (a person must merge the request), retrying, released, requested, unchanged, up_to_date or failed. */
   name: string;
   at: string;
-  /** What the step waits on: host or update while merging, the build state, an error code. */
+  /** What the step waits on: host, pipeline (a pipeline GitLab requires, or a check GitHub requires, has to finish first) or update while merging, the build state, an error code. */
   detail?: string | null;
   /** The request the step is about. */
   url?: string | null;
@@ -1694,7 +1726,7 @@ export type ProjectPromotion = {
   changedFiles?: number;
   /** A dry run (`planned`): the files the request would change. */
   files?: Array<{
-    /** Relative to the project folder. */
+    /** Relative to the project folder; a folder the caller cannot open reads "Private folder". */
     path: string;
     change: 'added' | 'modified' | 'deleted';
   }>;
@@ -1704,6 +1736,8 @@ export type ProjectPromotion = {
     name: string;
     change?: 'added' | 'modified' | 'deleted';
   }>;
+  /** True when the lists leave out workflows or agents the caller cannot open. */
+  automationsHidden?: boolean;
   branch?: string;
   /** planned or requested: the next environment runs the same code under another release. The request changes no file and only records this release; once merged there the environment shows it, on the build it already runs. */
   relabel?: {
@@ -1764,12 +1798,19 @@ export type ProjectRelease = {
 export type ProjectReleaseCreateBody = {
   /** patch, minor (default) or major, counted from the newest release; or an exact X.Y.Z higher than every release. The first release of a new project is 0.1.0; 1.0.0 usually marks the first version in production. */
   version?: string;
-  /** A commit whose build was live here before; default what is live now. A commit that never ran here is refused (409 not_live). */
+  /** A commit whose build was live here before; default what is live now. A commit that never ran here is refused (409 not_live), except the head of the tracked branch when only its dataset files are newer than what is live: it is built first. */
   ref?: string;
-  /** Release a branch: the operation puts it on the tracked branch, waits until that build is live, then numbers it. EigenPal Git: a fast-forward. GitHub and GitLab: open (or reuse) the pull or merge request, build its head first (verifying, detail the build state; a successful build of that commit is reused), and merge it once that build passed and the branch rules let the token. A failed build fails the operation with build_failed (the first error with its file and line in the message, every error in details.errors), nothing merged and the request left open (else the operation is `waiting` with error approval_required and the request: a person approves and merges it, and the server then numbers the merged commit on its own). The project's pull request check (EigenPal / <slug>, its evals) is shown in check, never waited for: a pending or failed check does not hold the merge. While the Git host prepares the request the step is merging (detail host); a branch behind the tracked head gets it merged in first (merging, detail update; failed with conflict and the files when it does not merge cleanly, or behind_live when the host will not merge it); then building until the build is live. The tracked branch itself, or no branch: number what is live. */
+  /** Release a branch: the operation puts it on the tracked branch, waits until that build is live, then numbers it. Only `head` lands (default: the commit the branch is at when the release is asked for): when the branch moves before that, the operation fails with conflict and nothing is merged. EigenPal Git: a fast-forward. GitHub and GitLab: open (or reuse) the pull or merge request, build its head first (verifying, detail the build state; a successful build of that commit is reused), and merge it once that build passed and the branch rules let the token. A failed build fails the operation with build_failed (the first error with its file and line in the message, every error in details.errors), nothing merged and the request left open (else the operation is `waiting` with error approval_required and the request: a person approves and merges it, and the server then numbers the merged commit on its own). The project's pull request check (EigenPal / <slug>, its evals) is shown in check, never waited for: a pending or failed check does not hold the merge. While the Git host prepares the request the step is merging (detail host); while a pipeline runs that GitLab requires before a merge, merging (detail pipeline), and it merges once that succeeded; a branch behind the tracked head gets it merged in first (merging, detail update; failed with conflict and the files when it does not merge cleanly, or behind_live when the host will not merge it); then building until the build is live. When somebody takes the landed commit off the tracked branch before it is numbered, the operation fails with conflict and does not put it back; a release asked for after that lands it again. The tracked branch itself, or no branch: number what is live. */
   branch?: string;
+  /** With `branch`: the commit of the branch to release, as the plan showed it (`branch.head` of a dry run). When the branch has moved since, the operation fails with conflict and nothing is merged; a dry run plans that commit and answers 409 conflict. Default: the head of the branch when the release is asked for. With the tracked branch itself: the `commit` of the dry run. It is numbered while it is live, also when the branch has newer commits that are not (newer examples are built first when it is their commit); once something else is live, the operation fails with conflict and nothing is released, unless the commit has its release already. A rollback in the moment it is numbered fails it with conflict too, and withdraws that release. */
+  head?: string;
   /** Release notes: the tag message. */
   notes?: string;
+  /** The dry run this request carries out: its `live.buildId`. If other code is live by now (somebody rolled back or pushed), the operation fails with `plan_changed` and nothing is released, unless the commit has its release already. `builds`: true when the `steps` of that dry run had `build`; the commit is then numbered only while it is live. Needs `ref`, the `commit` of that dry run. */
+  planned?: {
+    live: string;
+    builds?: boolean;
+  };
   /** Answer what would happen (`planned`) and change nothing. */
   dryRun?: boolean;
 };
@@ -1799,7 +1840,13 @@ export type ProjectReleaseDetail = {
   live: boolean;
   /** Queue names in this release. Older installations can omit this field. */
   queues?: string[];
-  /** Automations in this release, followed by any removed from the previous release. */
+  /** How many more items the release covers that the caller cannot open, by kind, and how many of those it removes (`removed`). In a plan, an item that is new in the branch can count here too. They are never named. Left out when there are none. */
+  hidden?: Array<{
+    kind: 'workflow' | 'agent' | 'parser' | 'extractor' | 'queue';
+    count: number;
+    removed?: number;
+  }>;
+  /** Automations in this release that the caller can open, followed by any removed from the previous release. */
   automations: Array<{
     name: string;
     kind: 'workflow' | 'agent' | 'parser' | 'extractor';
@@ -1823,7 +1870,7 @@ export type ProjectReleaseDetail = {
     completed: number;
     passed: number;
     failed: number;
-    /** Runs that failed: not scored. */
+    /** Runs that ended in an error: not passed, and 0 in `avgScore`. */
     errored: number;
     avgScore: number | null;
   }>;
@@ -1865,6 +1912,12 @@ export type ProjectRollback = {
     digest: string | null;
   };
   changed: string[];
+  /** Workflows and agents that only the build left has: archived (planned: would be). */
+  archived: string[];
+  /** Whether this takes back an earlier rollback. */
+  undo: boolean;
+  /** True when the lists leave out workflows or agents the caller cannot open. */
+  automationsHidden?: boolean;
   queueChanges?: Array<{
     name: string;
     change: 'added' | 'modified' | 'deleted';
@@ -1875,6 +1928,14 @@ export type ProjectRollback = {
   release: string | null;
   /** Releases of the build left that were withdrawn (planned: would be), so version ranges go back too. Empty with keepRelease. */
   withdrawn: string[];
+  /** Withdrawn releases that version ranges pick again (planned: would): those the rollback being undone withdrew, and the release named by `to`. */
+  restored: string[];
+  /** The build of a push that goes live next, once it succeeds: one that the rollback being undone held back, or one pushed since. Null when there is none. */
+  goesLiveNext: {
+    id: string;
+    commit: string;
+    digest: string | null;
+  } | null;
   /** Dry run only: why the organization's release rules would refuse the real call, or null when they allow it. A dry run is a read, so a refusal is answered here instead of as a 403. */
   refusal?: string | null;
 };
@@ -1886,6 +1947,15 @@ export type ProjectRollbackBody = {
   to?: string;
   /** Keep the release of the build left. By default it is withdrawn, so callers of a version range go back with the rollback. */
   keepRelease?: boolean;
+  /** The dry run this request carries out: its `from.id`, `to.id`, `withdrawn`, `restored` and `goesLiveNext.id`. If the rollback would now be between other builds, withdraw or restore other releases, or let another push go live next, nothing changes and the answer is 409 `plan_changed`. */
+  planned?: {
+    from: string;
+    to: string;
+    withdrawn: string[];
+    restored: string[];
+    /** `goesLiveNext.id` of the dry run, or null. Leave it out to accept any. */
+    goesLiveNext?: string | null;
+  };
   /** Answer what would happen (`planned`) and change nothing. */
   dryRun?: boolean;
 };
@@ -1949,8 +2019,10 @@ export type ProjectStatus = {
       finishedAt: string | null;
       /** When the build last went live; null if it never did. */
       activatedAt: string | null;
-      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
+      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of errors. */
       error: string | null;
+      /** What a succeeded build warned about: at most ten lines and how many more, the texts the project's pull request check shows. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of warnings. */
+      warnings: string[];
       /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
       failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
@@ -1968,8 +2040,10 @@ export type ProjectStatus = {
       finishedAt: string | null;
       /** When the build last went live; null if it never did. */
       activatedAt: string | null;
-      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
+      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of errors. */
       error: string | null;
+      /** What a succeeded build warned about: at most ten lines and how many more, the texts the project's pull request check shows. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of warnings. */
+      warnings: string[];
       /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
       failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
@@ -1984,6 +2058,8 @@ export type ProjectStatus = {
       since: string;
       /** Workers reporting in now. */
       workers: number;
+      /** Of these workers, the ones with a code sandbox, which every build needs. */
+      withSandbox: number;
     } | null;
     /** What EigenPal found in the production branch; null for a caller who cannot see every workflow of the project. */
     detected: {
@@ -2056,8 +2132,10 @@ export type ProjectStatus = {
       finishedAt: string | null;
       /** When the build last went live; null if it never did. */
       activatedAt: string | null;
-      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow of the project gets only the number of errors. */
+      /** The first error of a failed build. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of errors. */
       error: string | null;
+      /** What a succeeded build warned about: at most ten lines and how many more, the texts the project's pull request check shows. A caller who cannot manage projects and cannot see every workflow and folder of the project gets only the number of warnings. */
+      warnings: string[];
       /** Whose problem a failed build is; null unless it failed, and for old builds that did not record it. `project`: the source, so push a fix. `eigenpal`: EigenPal's own servers, so try again. `other`: something else the error names, such as a package registry, a Git provider or a time limit. */
       failureCause: 'project' | 'eigenpal' | 'other' | null;
     } | null;
@@ -2414,7 +2492,7 @@ export type ReviewList = {
     run?: {
       /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
       source: 'live' | 'draft' | 'preview';
-      /** How the run started (`api`, `cli`, `manual`, `email`, `schedule`, ...). */
+      /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
       trigger: string | null;
       /** When the run was started. */
       startedAt: string;
@@ -2462,7 +2540,7 @@ export type ReviewTaskDetail = {
   run?: {
     /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
     source: 'live' | 'draft' | 'preview';
-    /** How the run started (`api`, `cli`, `manual`, `email`, `schedule`, ...). */
+    /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
     trigger: string | null;
     /** When the run was started. */
     startedAt: string;
@@ -2598,11 +2676,23 @@ export type ReviewTaskDetail = {
   lineage?: Record<string, unknown>;
   /** Optional ParsedDocument resolved from the extract sidecar. Omitted when missing or unreadable. Validate with @openparser/schema. */
   parsedDocument?: Record<string, unknown>;
+  /** What may be missing or wrong in the data, such as pages of the document whose text could not be read whole. Omitted when there is nothing to say or it is not known. */
+  warnings?: Array<{
+    /** What may be missing or wrong in the data, for a person. */
+    message: string;
+    /** The pages of the file it is about, counted from 1. Left out when it is not about single pages. */
+    pages?: number[];
+    /** The file, when it is one of the `files`. */
+    fileId?: string;
+    filename?: string;
+  }>;
 };
 
 export type RotateWebhookCredentialRequest = {
   /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
   kind: 'bearer' | 'url';
+  /** Only check that the credential can be created or replaced: answers `kind` without a value, or the refusal, and changes nothing. */
+  dryRun?: boolean;
 };
 
 export type Run = {
@@ -2648,6 +2738,8 @@ export type Run = {
   error?: RunError | null;
   /** Succeeded runs only. Per-automation business result, not a generic schema. Absent until then. */
   output?: Record<string, unknown> | null;
+  /** The run succeeded, but its stored output cannot be read at the moment, so `output` is null. Read the run again later. Absent otherwise. */
+  outputUnavailable?: true;
   /** Succeeded runs only. Download with GET /v1/runs/{id}/artifacts/{path}. Absent until then. */
   artifacts?: RunArtifact[];
   /** Build the run started on, pinned at creation (`GET /v1/runs/{id}` detail only). Null for a run from before builds were recorded, and for a draft no build was stored for. */
@@ -2727,10 +2819,12 @@ export type RunCancelResponse = {
   /** Where the run stands: queued, running, waiting (a person must act: see `reviewTaskId`), succeeded, failed, cancelled. */
   state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
   cancellation: {
-    /** `cancelled`: the run was terminated immediately (it had not started). `requested`: the run is in-flight; cancellation was requested and `state` will become `cancelled` shortly. `already_terminal`: the run had already ended; nothing changed. */
+    /** `cancelled`: the run ended at once (it was waiting or in the queue). `requested`: cancellation was requested and `state` will become `cancelled` shortly, unless the run ends by itself first. `already_terminal`: there was nothing to cancel in the run itself, because it had already ended or was storing its results. For a run that was cancelled before, the request still stops the runs it started that are open, at any depth: `stoppedRuns` counts them. */
     state: 'cancelled' | 'requested' | 'already_terminal';
     /** Where the run stood when the cancel request was received. */
     wasState: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+    /** How many runs this request stopped or asked to stop: the run itself and the runs it started, at any depth. `0` when nothing was left to stop. */
+    stoppedRuns: number;
   };
 };
 
@@ -2821,6 +2915,7 @@ export type RunEval = {
 };
 
 export type RunEvent = {
+  /** Not unique on its own, and absent on events of the run itself and of its reviews. Two events are the same when their `id` (`type` if there is none), `timestamp` and `metadata.taskId` are equal. Compare nothing else: `status` and other `metadata` can change between reads. When a step runs again, an event can come back with the same `id` and a new `timestamp`: that is a new event. When the whole run is tried again, the events of steps that did not finish are gone, except their output (`step.output`). Its ids then have `~` and the number of the earlier try directly before the last two numbers (`out:<step>~0:1:4` for what was `out:<step>:1:4`): the same output, not new events. */
   id?: string;
   type: string;
   timestamp: string;
@@ -3009,12 +3104,13 @@ export type RunReview = {
 export type RunReviewCorrection = {
   id: string;
   kind: 'field' | 'file';
-  /** JSON Pointer for field corrections, or canonical artifact path for file reviews. */
+  /** JSON Pointer for field corrections. For a corrected file, the output file of the run that it replaces (`output/<path>`), or where the file should have been (`output/<path>` too) when the run did not make it. */
   path: string;
   label: string | null;
   originalValue?: unknown;
   correctedValue?: unknown;
   note: string;
+  /** The corrected file, by its name in `GET /runs/{id}/review/expected`. */
   correctedArtifactPath?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -3231,6 +3327,7 @@ export type RunTrigger = {
 };
 
 export type RunUsage = {
+  /** On a workflow run, `input` is all input, with `cacheRead` and `cacheWrite` part of it. On an agent run, `input` is only the input the cache had no part in: add `cacheRead` and `cacheWrite` for all input. */
   tokens: {
     input: number | null;
     output: number | null;
@@ -3245,10 +3342,11 @@ export type RunUsage = {
   ocrPagesProcessed?: number;
   /** Agent conversation turns (agent runs only). */
   agentTurns?: number | null;
-  /** What the agent and workflow runs this run started used (workflow runs only; absent when it started none). `tokens` and `creditsCharged` above cover this run's own steps. */
+  /** What the agent and workflow runs this run started used (workflow runs only; absent when it started none that you can open). `tokens` and `creditsCharged` above cover this run's own steps. */
   childRuns?: {
-    /** Runs this run started, at any depth. */
+    /** Runs this run started, at any depth, that you can open. Runs started by a run you cannot open are left out too. */
     count: number;
+    /** `input` is all input of these runs, agent runs included, with `cacheRead` and `cacheWrite` part of it. */
     tokens: {
       input: number;
       output: number;
@@ -3257,6 +3355,8 @@ export type RunUsage = {
     };
     creditsCharged: number;
   };
+  /** This run also started workflows or agents you cannot open. Their tokens and credits are not in this object (workflow runs only). */
+  childRunsHidden?: true;
 };
 
 export type SetWebhookSigningSecretRequest = {
@@ -3633,8 +3733,10 @@ export type WebhookCredentials = {
   previousSigningSecretExpiresAt: string | null;
   /** A verify token for query handshakes is set. */
   verifyToken: boolean;
-  /** Who runs act as: the person or service account that last created, rotated or set a credential. */
+  /** Who runs act as: the person or service account that last created, rotated or set a credential. When the trigger names a signingSecret variable, runs act as the project's webhook service account instead. */
   ownerId: string | null;
+  /** Why every request is refused because of the owner (they left the organization or lost runner access), and what to do. Null when they may still start runs, or when nothing runs as them. */
+  ownerProblem: string | null;
   /** A secret URL, bearer secret or signing secret exists. */
   configured: boolean;
 };
@@ -3650,8 +3752,10 @@ export type WebhookCredentialStatus = {
   previousSigningSecretExpiresAt: string | null;
   /** A verify token for query handshakes is set. */
   verifyToken: boolean;
-  /** Who runs act as: the person or service account that last created, rotated or set a credential. */
+  /** Who runs act as: the person or service account that last created, rotated or set a credential. When the trigger names a signingSecret variable, runs act as the project's webhook service account instead. */
   ownerId: string | null;
+  /** Why every request is refused because of the owner (they left the organization or lost runner access), and what to do. Null when they may still start runs, or when nothing runs as them. */
+  ownerProblem: string | null;
 };
 
 export type WebhookDelivery = {
@@ -3777,17 +3881,32 @@ export interface AutomationsGetOptions {
 
 export interface RunsListOptions {
   /** Only runs carrying any of these tags (exact, case-sensitive). Repeat the key per tag. */
-  tag?: string[];
+  tag?: string | string[];
   /** Filter by the definition that ran, including a parser or an extractor. */
   kind?: 'workflow' | 'agent' | 'parser' | 'extractor';
   /** Only runs of these automations, by name or id. With `project`, only that project's; an id of another project matches no run. */
-  automation?: string[];
+  automation?: string | string[];
   /** Only runs that stand in one of these states. */
-  state?: Array<'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled'>;
+  state?:
+    | 'queued'
+    | 'running'
+    | 'waiting'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | Array<'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled'>;
   /** Only runs started by one of these triggers. */
-  trigger?: Array<'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'eval' | 'workflow'>;
+  trigger?:
+    | 'api'
+    | 'cli'
+    | 'manual'
+    | 'webhook'
+    | 'email'
+    | 'eval'
+    | 'workflow'
+    | Array<'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'eval' | 'workflow'>;
   /** Only runs these users started (user ids), or `__system__` for runs no user started. */
-  triggeredBy?: string[];
+  triggeredBy?: string | string[];
   batchId?: string;
   /** Only runs of the dataset example with this name. */
   example?: string;
@@ -3795,32 +3914,43 @@ export interface RunsListOptions {
   exampleContains?: string;
   /** Only runs linked to a dataset example (eval and example runs). */
   hasExample?: boolean;
+  /** Only runs created at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   createdAfter?: string;
+  /** Only runs created at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   createdBefore?: string;
+  /** Only runs that ended at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   completedAfter?: string;
+  /** Only runs that ended at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   completedBefore?: string;
+  /** Runs on one page, 1 to 100. Default 50. */
   limit?: number;
   /** Only these runs (at most 100). */
-  ids?: string[];
+  ids?: string | string[];
   /** false leaves out the runs of experiments. Default true. */
   experiments?: boolean;
   /** true also lists the runs of pull request check evals that stopped because the request merged (a release merged it before its check finished). Default false: the release scores the same content on the live build. Asking for the `cancelled` state, one `batchId` or `ids` lists them too. */
   includeMerged?: boolean;
   /** `none`: only runs nothing else started (no agent or sub-workflow runs a workflow step started). Run ids (comma separated, at most 100): only the runs those runs started. */
   parent?: string;
-  reviewStatus?: Array<'open' | 'closed' | 'wont_fix'>;
+  reviewStatus?: 'open' | 'closed' | 'wont_fix' | Array<'open' | 'closed' | 'wont_fix'>;
   /** `nit`: reviewed without a verdict. */
-  reviewVerdict?: Array<'correct' | 'incorrect' | 'nit'>;
+  reviewVerdict?: 'correct' | 'incorrect' | 'nit' | Array<'correct' | 'incorrect' | 'nit'>;
   hasReview?: boolean;
   noReview?: boolean;
   hasCorrections?: boolean;
   /** Only runs whose review note contains this text, ignoring case and accents. */
   reviewNoteContains?: string;
+  /** Only runs whose review was opened at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewCreatedAfter?: string;
+  /** Only runs whose review was opened at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewCreatedBefore?: string;
+  /** Only runs whose review last changed at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewUpdatedAfter?: string;
+  /** Only runs whose review last changed at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewUpdatedBefore?: string;
+  /** Only runs whose review was closed at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewClosedAfter?: string;
+  /** Only runs whose review was closed at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   reviewClosedBefore?: string;
   /** Only runs since the newest closed review. */
   sinceLastClosed?: boolean;
@@ -3835,7 +3965,7 @@ export interface RunsListOptions {
 
 export interface RunsGetOptions {
   /** More sections of the run. Ended runs always include top-level output, artifacts, and error. */
-  expand?: Array<'input' | 'usage' | 'steps' | 'debug'>;
+  expand?: 'input' | 'usage' | 'steps' | 'debug' | Array<'input' | 'usage' | 'steps' | 'debug'>;
   /** With `expand=steps`: the steps of this earlier try of a run that failed and ran again (see `retry.tries`), instead of the current try. */
   try?: number;
   /** Wait until the record is final (default false). */
@@ -3870,9 +4000,9 @@ export interface RunsRerunOptions {
 export interface ExperimentsListOptions {
   /** Maximum number of experiment batches to return. */
   limit?: number;
-  /** Filter to experiment batches created at or after this date or relative date. */
+  /** Only experiment batches created at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   createdAfter?: string;
-  /** Filter to experiment batches created at or before this date or relative date. */
+  /** Only experiment batches created at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). */
   createdBefore?: string;
   /** Only experiments whose runs carry this tag (workflow experiments). */
   tag?: string;
@@ -3924,7 +4054,13 @@ export interface DatasetsReviewsCreateOptions {
 
 export interface DatasetsReviewsListOptions {
   /** Only reviews in one of these statuses. */
-  status?: Array<'draft' | 'open' | 'paused' | 'closed' | 'cancelled'>;
+  status?:
+    | 'draft'
+    | 'open'
+    | 'paused'
+    | 'closed'
+    | 'cancelled'
+    | Array<'draft' | 'open' | 'paused' | 'closed' | 'cancelled'>;
   limit?: number;
   /** The `nextCursor` of the page before. */
   cursor?: string;
@@ -3934,7 +4070,7 @@ export interface DatasetsReviewsListOptions {
 }
 
 export interface ReviewsListOptions {
-  /** Only tasks of this automation, by name or id. A name is read in `project` when given. An automation the caller cannot see matches nothing. */
+  /** Only tasks of this automation, by name or id. A name is read in `project` when given, and then covers the reviews of your own draft runs of it too. An automation the caller cannot see matches nothing. */
   automation?: string;
   /** Only tasks of this verification queue. When combined with automation, both filters must match and the source must be visible. */
   queueId?: string;
@@ -4128,6 +4264,8 @@ export interface WebhooksGetOptions {
 export interface WebhooksRotateOptions {
   /** `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. */
   kind: 'bearer' | 'url';
+  /** Only check that the credential can be created or replaced: answers `kind` without a value, or the refusal, and changes nothing. */
+  dryRun?: boolean;
   /** Project slug or id; defaults to the client project. */
   project?: string;
   signal?: AbortSignal;

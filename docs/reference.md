@@ -5,12 +5,12 @@
 Methods with a CLI equivalent list the command and use the same route. Methods return the route's body; the types are in the generated types module.
 
 - [`client`](#client)
-- [`client.anonymizeBatches`](#clientanonymizeBatches)
-- [`client.anonymizeBatches.documents`](#clientanonymizeBatchesdocuments)
+- [`client.anonymizeBatches`](#clientanonymizebatches)
+- [`client.anonymizeBatches.documents`](#clientanonymizebatchesdocuments)
 - [`client.automations`](#clientautomations)
 - [`client.automations.email`](#clientautomationsemail)
 - [`client.datasets.reviews`](#clientdatasetsreviews)
-- [`client.emailServers`](#clientemailServers)
+- [`client.emailServers`](#clientemailservers)
 - [`client.experiments`](#clientexperiments)
 - [`client.files`](#clientfiles)
 - [`client.models`](#clientmodels)
@@ -23,8 +23,8 @@ Methods with a CLI equivalent list the command and use the same route. Methods r
 - [`client.verification`](#clientverification)
 - [`client.verification.queues`](#clientverificationqueues)
 - [`client.webhooks`](#clientwebhooks)
-- [`client.webhooks.signingSecret`](#clientwebhookssigningSecret)
-- [`client.webhooks.verifyToken`](#clientwebhooksverifyToken)
+- [`client.webhooks.signingSecret`](#clientwebhookssigningsecret)
+- [`client.webhooks.verifyToken`](#clientwebhooksverifytoken)
 
 ## client
 
@@ -74,7 +74,9 @@ Open the request that moves the latest release into the next environment. Mergin
 
 CLI: `eigenpal promote [version]` · Route: `POST /v1/projects/{id}/promote` · Hand-written
 
-Waits with `wait: true`; `timeoutMs` (default 30 minutes).
+Waits by default until the request into the next environment is open; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
+
+The version is not live there when this answers: a person merges the request first.
 
 Project: from the client (`project` option to override).
 
@@ -84,7 +86,7 @@ Make the previous live build (or a release) live again here.
 
 CLI: `eigenpal rollback [version]` · Route: `POST /v1/projects/{id}/rollback` · Hand-written
 
-Waits by default; `wait: false` returns at once; `timeoutMs` (default 30 minutes).
+The earlier build is live when this answers.
 
 Project: from the client (`project` option to override).
 
@@ -199,7 +201,7 @@ Project: from the client (`project` option to override).
 
 An automation: inputs, output schema, variables, dataset and a ready run command.
 
-CLI: `eigenpal automations get <automation>[@live]` · Route: `GET /v1/automations/{id}`
+CLI: `eigenpal automations get [<project>/]<automation>[@live]` · Route: `GET /v1/automations/{id}`
 
 Project: from the client (`project` option to override).
 
@@ -338,14 +340,14 @@ CLI: `eigenpal experiments list` · Route: `GET /v1/automations/{id}/experiments
 
 Returns a page (`items`, `nextCursor`); iterate it for every item.
 
-| Option          | Required | Description                                                                                                                               |
-| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `limit`         |          | Maximum number of experiment batches to return.                                                                                           |
-| `createdAfter`  |          | Filter to experiment batches created at or after this date or relative date.                                                              |
-| `createdBefore` |          | Filter to experiment batches created at or before this date or relative date.                                                             |
-| `tag`           |          | Only experiments whose runs carry this tag (workflow experiments).                                                                        |
-| `includeMerged` |          | true also lists the pull request check evals that stopped because the request merged. Default false: the release scores the same content. |
-| `cursor`        |          | The `nextCursor` of the page before.                                                                                                      |
+| Option          | Required | Description                                                                                                                                                                                                          |
+| --------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit`         |          | Maximum number of experiment batches to return.                                                                                                                                                                      |
+| `createdAfter`  |          | Only experiment batches created at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).  |
+| `createdBefore` |          | Only experiment batches created at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`). |
+| `tag`           |          | Only experiments whose runs carry this tag (workflow experiments).                                                                                                                                                   |
+| `includeMerged` |          | true also lists the pull request check evals that stopped because the request merged. Default false: the release scores the same content.                                                                            |
+| `cursor`        |          | The `nextCursor` of the page before.                                                                                                                                                                                 |
 
 ### `client.experiments.get(experiment, { ...options })`
 
@@ -489,7 +491,7 @@ Project: from the client (`project` option to override).
 
 | Option          | Required | Description                                                                                                                                                                                                |
 | --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `automation`    |          | Only tasks of this automation, by name or id. A name is read in `project` when given. An automation the caller cannot see matches nothing.                                                                 |
+| `automation`    |          | Only tasks of this automation, by name or id. A name is read in `project` when given, and then covers the reviews of your own draft runs of it too. An automation the caller cannot see matches nothing.   |
 | `queueId`       |          | Only tasks of this verification queue. When combined with automation, both filters must match and the source must be visible.                                                                              |
 | `status`        |          | Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. |
 | `waitingBefore` |          |                                                                                                                                                                                                            |
@@ -605,11 +607,11 @@ Project: from the client (`project` option to override).
 | `example`             |          | Only runs of the dataset example with this name.                                                                                                                                                                                                                                             |
 | `exampleContains`     |          | Only runs of dataset examples whose name contains this text.                                                                                                                                                                                                                                 |
 | `hasExample`          |          | Only runs linked to a dataset example (eval and example runs).                                                                                                                                                                                                                               |
-| `createdAfter`        |          |                                                                                                                                                                                                                                                                                              |
-| `createdBefore`       |          |                                                                                                                                                                                                                                                                                              |
-| `completedAfter`      |          |                                                                                                                                                                                                                                                                                              |
-| `completedBefore`     |          |                                                                                                                                                                                                                                                                                              |
-| `limit`               |          |                                                                                                                                                                                                                                                                                              |
+| `createdAfter`        |          | Only runs created at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                                        |
+| `createdBefore`       |          | Only runs created at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                                       |
+| `completedAfter`      |          | Only runs that ended at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                                     |
+| `completedBefore`     |          | Only runs that ended at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                                    |
+| `limit`               |          | Runs on one page, 1 to 100. Default 50.                                                                                                                                                                                                                                                      |
 | `ids`                 |          | Only these runs (at most 100).                                                                                                                                                                                                                                                               |
 | `experiments`         |          | false leaves out the runs of experiments. Default true.                                                                                                                                                                                                                                      |
 | `includeMerged`       |          | true also lists the runs of pull request check evals that stopped because the request merged (a release merged it before its check finished). Default false: the release scores the same content on the live build. Asking for the `cancelled` state, one `batchId` or `ids` lists them too. |
@@ -620,12 +622,12 @@ Project: from the client (`project` option to override).
 | `noReview`            |          |                                                                                                                                                                                                                                                                                              |
 | `hasCorrections`      |          |                                                                                                                                                                                                                                                                                              |
 | `reviewNoteContains`  |          | Only runs whose review note contains this text, ignoring case and accents.                                                                                                                                                                                                                   |
-| `reviewCreatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
-| `reviewCreatedBefore` |          |                                                                                                                                                                                                                                                                                              |
-| `reviewUpdatedAfter`  |          |                                                                                                                                                                                                                                                                                              |
-| `reviewUpdatedBefore` |          |                                                                                                                                                                                                                                                                                              |
-| `reviewClosedAfter`   |          |                                                                                                                                                                                                                                                                                              |
-| `reviewClosedBefore`  |          |                                                                                                                                                                                                                                                                                              |
+| `reviewCreatedAfter`  |          | Only runs whose review was opened at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                        |
+| `reviewCreatedBefore` |          | Only runs whose review was opened at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                       |
+| `reviewUpdatedAfter`  |          | Only runs whose review last changed at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                      |
+| `reviewUpdatedBefore` |          | Only runs whose review last changed at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                     |
+| `reviewClosedAfter`   |          | Only runs whose review was closed at or after this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                        |
+| `reviewClosedBefore`  |          | Only runs whose review was closed at or before this time. An ISO 8601 date (`2026-12-26`, midnight UTC) or time (`2026-12-26T09:00:00Z`), or relative to now: `now-7d` (`s`, `m`, `h`, `d`, `w`, `M` for months, `y`).                                                                       |
 | `sinceLastClosed`     |          | Only runs since the newest closed review.                                                                                                                                                                                                                                                    |
 | `sampleRate`          |          | Keep runs whose `sampleRank` is below this threshold (0–1). Pages may return fewer than `limit` rows when filtered.                                                                                                                                                                          |
 | `cursor`              |          | The `nextCursor` of the page before.                                                                                                                                                                                                                                                         |
@@ -651,7 +653,7 @@ CLI: `eigenpal runs logs <run>` · Route: `GET /v1/runs/{id}/events` · Hand-wri
 
 ### `client.runs.download(run, { ...options })`
 
-Download the output files of a run (all of them without paths), or an input file by its input/ path.
+Download the files of a run: its output files (`output/...`), the files it was started with (`input/...`), the files of its review (`expected/...`) and, for an agent, the records of its work such as `trace.jsonl`. `paths` takes files or folders of them: `["output"]` for the output files only.
 
 CLI: `eigenpal runs download <run> [path]...` · Route: `GET /v1/runs/{id}/artifacts` · Hand-written
 
@@ -668,7 +670,7 @@ CLI: `eigenpal runs evidence <run>` · Route: `GET /v1/runs/{id}/evidence`
 
 ### `client.runs.cancel(run, { ...options })`
 
-Cancel a queued, running or waiting run.
+Cancel a queued, running or waiting run and the runs it started.
 
 CLI: `eigenpal runs cancel <run>` · Route: `POST /v1/runs/{id}/cancel`
 
@@ -794,7 +796,7 @@ Project: from the client (`project` option to override).
 
 ### `client.webhooks.get(automation, { ...options })`
 
-Which credentials the webhook of a workflow or agent has and who its runs act as. Values are never shown.
+Which credentials the webhook of a workflow or agent has and who last set one (`ownerId`). Values are never shown.
 
 CLI: `eigenpal webhooks get <automation>` · Route: `GET /v1/automations/{id}/webhook`
 
@@ -808,9 +810,10 @@ CLI: `eigenpal webhooks rotate <automation>` · Route: `POST /v1/automations/{id
 
 Project: from the client (`project` option to override).
 
-| Option | Required | Description                                                                                                                 |
-| ------ | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `kind` | yes      | `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`. |
+| Option   | Required | Description                                                                                                                     |
+| -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`   | yes      | `url`: a secret URL (`/api/hooks/ephk_...`), the URL is the credential. `bearer`: a secret sent as `Authorization: Bearer`.     |
+| `dryRun` |          | Only check that the credential can be created or replaced: answers `kind` without a value, or the refusal, and changes nothing. |
 
 ### `client.webhooks.revoke(automation, { ...options })`
 

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { Readable } from 'node:stream';
-import { EigenPalClient, toFile } from '../src';
+import {
+  EigenPalClient,
+  EigenPalPayloadTooLargeError,
+  EigenPalRateLimitError,
+  EigenPalServerError,
+  toFile,
+} from '../src';
 import { isNodeReadableStream } from '../src/lib/fetch-body';
 import {
   partIsAuthoritativelyComplete,
@@ -299,6 +305,30 @@ describe('multipart file upload', () => {
     expect(captured[1]?.body).not.toContain('[object FormData]');
   });
 
+  test.each([
+    ['web stream', () => new Blob(['hello']).stream()],
+    ['Node stream', () => Readable.from([Buffer.from('hel'), Buffer.from('lo')])],
+    ['Node stream of text', () => Readable.from(['hel', 'lo'])],
+  ])('a small file whose `open` answers a %s goes into the form', async (_, open) => {
+    const { fetch, captured } = await captureRequest();
+    const client = new EigenPalClient({
+      apiKey: 'test-key',
+      baseUrl: 'http://localhost:3000',
+      fetch,
+    });
+    const file = { size: 5, filename: 'input.txt', open };
+
+    await client.run('invoice', { document: file }, { wait: false });
+    await client.files.upload(file);
+
+    const forms = captured.filter((call) => call.contentType?.startsWith('multipart/form-data'));
+    expect(forms).toHaveLength(2);
+    for (const form of forms) {
+      expect(form.body).toContain('filename="input.txt"');
+      expect(form.body).toMatch(/Content-Type: text\/plain[^\r]*\r\n\r\nhello\r\n/);
+    }
+  });
+
   test('Blob input switches to multipart/form-data', async () => {
     const { fetch, captured } = await captureRequest();
     const client = new EigenPalClient({
@@ -468,6 +498,31 @@ describe('multipart file upload', () => {
 
     expect(captured[0]?.body).toContain('filename="a.pdf"');
     expect(captured[0]?.body).toContain('filename="b.pdf"');
+  });
+
+  test('a lost answer: the upload session is asked for again by its key, a small file is not', async () => {
+    const keys: string[] = [];
+    let files = 0;
+    const client = new EigenPalClient({
+      apiKey: 'test-key',
+      baseUrl: 'http://localhost:3000',
+      maxRetries: 2,
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        if (request.url.endsWith('/v1/files/uploads')) {
+          keys.push(((await request.json()) as { idempotencyKey: string }).idempotencyKey);
+          return keys.length === 1
+            ? new Response('', { status: 502 })
+            : Response.json({ transport: 'multipart' });
+        }
+        files += 1;
+        return new Response('{"issues":[]}', { status: 502 });
+      },
+    });
+    const error = await client.files.upload(new File(['a'], 'a.txt')).catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 502 });
+    expect(keys).toEqual([keys[0]!, keys[0]!]);
+    expect(files).toBe(1);
   });
 
   test('files.upload passes a given idempotencyKey', async () => {
@@ -758,6 +813,47 @@ describe('multipart file upload', () => {
     await expect(client.files.download('file_pdf')).rejects.toThrow(
       'Expected a binary response from the API'
     );
+  });
+
+  test('files.download gives an HTML file its bytes', async () => {
+    const client = new EigenPalClient({
+      apiKey: 'eg_test',
+      baseUrl: 'http://localhost:3000',
+      maxRetries: 0,
+      fetch: async () =>
+        new Response('<html>a stored page</html>', {
+          headers: {
+            'content-type': 'text/html',
+            'content-disposition': 'attachment; filename="page.html"',
+          },
+        }),
+    });
+
+    expect(await (await client.files.download('file_page')).text()).toBe(
+      '<html>a stored page</html>'
+    );
+  });
+
+  test('an HTML error page of a gateway keeps its error class', async () => {
+    for (const [status, expected] of [
+      [413, EigenPalPayloadTooLargeError],
+      [429, EigenPalRateLimitError],
+      [502, EigenPalServerError],
+    ] as const) {
+      const client = new EigenPalClient({
+        apiKey: 'eg_test',
+        baseUrl: 'http://localhost:3000',
+        maxRetries: 0,
+        fetch: async () =>
+          new Response('<html>from the gateway</html>', {
+            status,
+            headers: { 'content-type': 'text/html', 'retry-after': '7' },
+          }),
+      });
+      const error = await client.runs.get('exec_1').catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(expected);
+      if (error instanceof EigenPalRateLimitError) expect(error.retryAfter).toBe(7);
+    }
   });
 
   test('presigned-multipart slices a Blob and completes without client ETags', async () => {
@@ -1326,4 +1422,12 @@ describe('request timeout', () => {
     mine.abort(new Error('stop'));
     await expect(pending).rejects.toThrow('stop');
   });
+});
+
+test('a path with no file says so', async () => {
+  const client = new EigenPalClient({ apiKey: 'test', baseUrl: 'https://api.example' });
+  await expect(client.files.upload({ path: './no-such.pdf' })).rejects.toThrow(
+    'File not found: ./no-such.pdf'
+  );
+  await expect(client.files.upload({ path: import.meta.dir })).rejects.toThrow('is not a file');
 });

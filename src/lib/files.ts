@@ -10,6 +10,8 @@
  * (matching `curl -F`) — no base64 round-trip.
  */
 
+import { EigenPalError } from '../errors.js';
+
 const DEFAULT_MIME = 'application/octet-stream';
 
 /** Common file extensions → MIME type, for upload filename inference. */
@@ -164,10 +166,42 @@ export function hasFileInput(input: Record<string, unknown> | undefined): boolea
   return false;
 }
 
+/**
+ * A file, or bytes meant as one, without a name. A `Blob` that says its type passes: the server
+ * goes by that type.
+ */
+export function isUnnamedFile(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) return true;
+  if (typeof ReadableStream !== 'undefined' && value instanceof ReadableStream) return true;
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    return !(value as File).name && (!value.type || value.type === DEFAULT_MIME);
+  }
+  if (isReadStream(value)) return typeof value.path !== 'string';
+  const { content, filename } = value as Partial<FileDescriptor>;
+  return !filename && isFileDescriptor({ content, filename: '' });
+}
+
+export function unnamedFileError(file: string): EigenPalError {
+  return new EigenPalError(
+    `${file} has no name. Pass toFile(bytes, 'invoice.pdf') instead: the file type is read from the name.`,
+    { status: 0 }
+  );
+}
+
 /** Last path segment of a (possibly nested) file path. */
 function basename(path: string): string {
   const segments = path.split(/[\\/]/);
   return segments[segments.length - 1] || 'file';
+}
+
+async function drain(stream: unknown): Promise<BlobPart[]> {
+  if (typeof ReadableStream !== 'undefined' && stream instanceof ReadableStream) {
+    return [await new Response(stream).blob()];
+  }
+  const parts: BlobPart[] = [];
+  for await (const chunk of stream as AsyncIterable<BlobPart>) parts.push(chunk);
+  return parts;
 }
 
 /**
@@ -193,7 +227,7 @@ export async function resolveFileBlob(file: FileInput): Promise<{ blob: Blob; fi
       return { blob: new Blob([bytes as BlobPart], { type }), filename };
     }
     if (isPathFileInput(file)) {
-      throw new Error(`Upload path is not a file: ${filePath}`);
+      throw await notAFile(filePath);
     }
     // Named stream whose path is not readable — drain the in-memory stream.
   }
@@ -203,25 +237,15 @@ export async function resolveFileBlob(file: FileInput): Promise<{ blob: Blob; fi
     if (typeof Blob !== 'undefined' && body instanceof Blob) {
       return { blob: body, filename: file.filename };
     }
-    if (body instanceof Uint8Array) {
-      return {
-        blob: new Blob([body as BlobPart], { type: file.mimeType ?? guessMimeType(file.filename) }),
-        filename: file.filename,
-      };
-    }
-    throw new Error(
-      'Stream factory returned a non-Blob body; pass a path or Blob for small multipart leftovers'
-    );
+    const type = file.mimeType ?? guessMimeType(file.filename);
+    const parts = body instanceof Uint8Array ? [body as BlobPart] : await drain(body);
+    return { blob: new Blob(parts, { type }), filename: file.filename };
   }
 
   // Node readable stream without a path — drain it into a Blob now.
   if (isReadStream(file)) {
     const filename = typeof file.path === 'string' ? basename(file.path) : 'file';
-    const parts: BlobPart[] = [];
-    for await (const chunk of file) {
-      parts.push(chunk as BlobPart);
-    }
-    return { blob: new Blob(parts, { type: guessMimeType(filename) }), filename };
+    return { blob: new Blob(await drain(file), { type: guessMimeType(filename) }), filename };
   }
 
   // Explicit descriptor.
@@ -260,7 +284,7 @@ export async function statUploadSize(
       };
     }
     if (isPathFileInput(file)) {
-      throw new Error(`Upload path is not a file: ${filePath}`);
+      throw await notAFile(filePath);
     }
   }
   if (isStreamFactoryFileInput(file)) {
@@ -286,6 +310,17 @@ export async function statUploadSize(
   throw new Error(
     'Cannot determine size of a non-replayable stream. Pass a file path, Blob, or a stream factory with size.'
   );
+}
+
+async function notAFile(filePath: string): Promise<Error> {
+  const { stat } = await import('node:fs/promises');
+  const code = await stat(filePath).then(
+    () => undefined,
+    (err: NodeJS.ErrnoException) => err.code
+  );
+  if (code === 'ENOENT') return new Error(`File not found: ${filePath}`);
+  if (code) return new Error(`Cannot read the file ${filePath} (${code})`);
+  return new Error(`Upload path is not a file: ${filePath}`);
 }
 
 async function pathIsFile(filePath: string): Promise<boolean> {

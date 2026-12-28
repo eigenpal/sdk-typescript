@@ -271,7 +271,7 @@ export class AutomationsResource {
   /**
    * An automation: inputs, output schema, variables, dataset and a ready run command.
    *
-   * CLI: `eigenpal automations get <automation>[@live]` · Route: `GET /v1/automations/{id}`
+   * CLI: `eigenpal automations get [<project>/]<automation>[@live]` · Route: `GET /v1/automations/{id}`
    */
   get(automation: string, options: AutomationsGetOptions = {}): Promise<AutomationDetail> {
     return this.core.request<AutomationDetail>(
@@ -384,7 +384,7 @@ export abstract class RunsResource {
   abstract logs(run: never, ...rest: never[]): unknown;
 
   /**
-   * Download the output files of a run (all of them without paths), or an input file by its input/ path.
+   * Download the files of a run: its output files (`output/...`), the files it was started with (`input/...`), the files of its review (`expected/...`) and, for an agent, the records of its work such as `trace.jsonl`. `paths` takes files or folders of them: `["output"]` for the output files only.
    *
    * CLI: `eigenpal runs download <run> [path]...` · Route: `GET /v1/runs/{id}/artifacts`
    */
@@ -408,7 +408,7 @@ export abstract class RunsResource {
   }
 
   /**
-   * Cancel a queued, running or waiting run.
+   * Cancel a queued, running or waiting run and the runs it started.
    *
    * CLI: `eigenpal runs cancel <run>` · Route: `POST /v1/runs/{id}/cancel`
    */
@@ -689,7 +689,7 @@ export class ReviewsResource {
       run?: {
         /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
         source: 'live' | 'draft' | 'preview';
-        /** How the run started (`api`, `cli`, `manual`, `email`, `schedule`, ...). */
+        /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
         trigger: string | null;
         /** When the run was started. */
         startedAt: string;
@@ -730,7 +730,7 @@ export class ReviewsResource {
         run?: {
           /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
           source: 'live' | 'draft' | 'preview';
-          /** How the run started (`api`, `cli`, `manual`, `email`, `schedule`, ...). */
+          /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
           trigger: string | null;
           /** When the run was started. */
           startedAt: string;
@@ -1144,7 +1144,7 @@ export class WebhooksResource {
   }
 
   /**
-   * Which credentials the webhook of a workflow or agent has and who its runs act as. Values are never shown.
+   * Which credentials the webhook of a workflow or agent has and who last set one (`ownerId`). Values are never shown.
    *
    * CLI: `eigenpal webhooks get <automation>` · Route: `GET /v1/automations/{id}/webhook`
    */
@@ -1166,7 +1166,7 @@ export class WebhooksResource {
       'automations.webhook.rotate',
       {
         path: { id: automation },
-        body: { kind: options.kind },
+        body: { kind: options.kind, dryRun: options.dryRun },
         project: options.project,
         signal: options.signal,
       },
@@ -1664,7 +1664,9 @@ export abstract class EigenPalClientBase {
    *
    * CLI: `eigenpal promote [version]` · Route: `POST /v1/projects/{id}/promote`
    *
-   * Waits with `wait: true` (`timeoutMs`, default 30 minutes).
+   * Waits by default until the request into the next environment is open (`timeoutMs`, default 30 minutes).
+   *
+   * The version is not live there when this answers: a person merges the request first.
    */
   abstract promote(...rest: never[]): unknown;
 
@@ -1673,7 +1675,7 @@ export abstract class EigenPalClientBase {
    *
    * CLI: `eigenpal rollback [version]` · Route: `POST /v1/projects/{id}/rollback`
    *
-   * Waits by default (`timeoutMs`, default 30 minutes).
+   * The earlier build is live when this answers.
    */
   abstract rollback(...rest: never[]): unknown;
 

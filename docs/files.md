@@ -1,10 +1,14 @@
 # Files
 
-A run input can be a value or a file: `{ path }`, a `Blob` or `File`, a Node stream, or `toFile(bytes, 'name.pdf')`.
+A run input can be a value or a file: `{ path }`, a `Blob` or `File`, a Node stream, or `toFile(bytes, 'name.pdf')`. Bytes in memory need the name: the file type is read from it.
 
 ```ts
-import { toFile } from '@eigenpal/sdk';
+import { readFile } from 'node:fs/promises';
+import { EigenPalClient, toFile } from '@eigenpal/sdk';
 
+const client = new EigenPalClient({ project: 'finance-ops' });
+
+const bytes = await readFile('./scan.png');
 await client.run('invoice-extract', {
   document: { path: './invoice.pdf' },
   attachment: toFile(bytes, 'scan.png'),

@@ -51,6 +51,8 @@ export interface CallMeta {
 export const DEFAULT_BASE_URL = 'https://api.eigenpal.com';
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 3;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 20;
 export const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60_000;
 const POLL_START_MS = 2_000;
 const POLL_MAX_MS = 5_000;
@@ -81,21 +83,28 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
 
 export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
+    if (signal?.aborted) return reject(signal.reason);
+    const abort = () => {
       clearTimeout(timer);
-      reject(signal.reason);
-    });
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
   });
 
 export class Core {
   readonly baseUrl: string;
   readonly project: string | undefined;
   private readonly apiKey: string;
-  private readonly timeoutMs: number;
+  /** Limit of one request. */
+  readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly headers: Record<string, string>;
+  private readonly hasCallerHeaders: boolean;
   /** Clock and sleep, replaceable in tests. */
   sleep = sleep;
   now = () => Date.now();
@@ -117,6 +126,7 @@ export class Core {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.hasCallerHeaders = Object.keys(options.defaultHeaders ?? {}).length > 0;
     this.headers = {
       Authorization: `Bearer ${apiKey}`,
       ...buildTelemetryHeaders(),
@@ -130,7 +140,7 @@ export class Core {
     const first = await this.send(op, prepared, meta);
     const wait = meta.wait;
     if (!wait?.enabled) return first.body as T;
-    return (await this.waitFor(prepared, meta, first)) as T;
+    return (await this.waitFor(op, prepared, meta, first)) as T;
   }
 
   /** Call a list operation and answer its page, iterable over every item. */
@@ -144,26 +154,37 @@ export class Core {
     );
   }
 
-  /** The escape hatch: any route, by method and path (`/v1/...`). */
+  /** The escape hatch: any route, by method and path (`/v1/...`). A file is answered as a `Blob`. */
   async api(
     method: string,
     path: string,
     options: { query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal } = {}
   ): Promise<unknown> {
-    const response = await this.fetchWithRetries(
-      method.toUpperCase(),
+    const verb = method.toUpperCase();
+    const { response, body } = await this.fetchWithRetries<Blob>(
+      verb,
       this.url(path, options.query),
       options.body,
-      { signal: options.signal, idempotent: method.toUpperCase() !== 'POST' }
+      // A GET may be answered with a file, also from signed storage.
+      { signal: options.signal, idempotent: verb !== 'POST', binary: verb === 'GET' },
+      (answer) => answer.blob()
     );
-    return this.readJson(response);
+    if (verb === 'HEAD') return null;
+    if (isFileAnswer(response)) return body;
+    try {
+      return parseJson(await body.text());
+    } catch (err) {
+      // Text that no header marks as a file.
+      if (/json/i.test(response.headers.get('content-type') ?? '')) throw err;
+      return body;
+    }
   }
 
   /** Raw response of an operation (streams, files); the status is checked. */
   async raw(op: OperationId, req: CallRequest, meta: CallMeta = {}): Promise<Response> {
     const prepared = this.withProject(op, req, meta);
     const spec = OPERATIONS[op] as { method: string; path: string; idempotent?: false };
-    return this.fetchWithRetries(
+    const { response } = await this.fetchWithRetries(
       spec.method,
       this.url(fillPath(spec.path, prepared.path), prepared.query),
       prepared.body,
@@ -172,8 +193,10 @@ export class Core {
         idempotent: spec.idempotent !== false,
         headers: prepared.headers,
         binary: true,
-      }
+      },
+      async () => undefined
     );
+    return response;
   }
 
   private withProject(op: OperationId, req: CallRequest, meta: CallMeta): CallRequest {
@@ -199,7 +222,7 @@ export class Core {
     meta: CallMeta
   ): Promise<{ status: number; body: unknown; retryAfter?: number }> {
     const spec = OPERATIONS[op] as { method: string; path: string; idempotent?: false };
-    const response = await this.fetchWithRetries(
+    const { response, body } = await this.fetchWithRetries<string | Blob>(
       spec.method,
       this.url(fillPath(spec.path, req.path), req.query),
       req.body,
@@ -208,14 +231,19 @@ export class Core {
         idempotent: spec.idempotent !== false,
         headers: req.headers,
         binary: meta.binary,
-      }
+      },
+      meta.binary ? (r) => r.blob() : readText
     );
     const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
-    if (meta.binary) return { status: response.status, body: await response.blob(), retryAfter };
-    return { status: response.status, body: await this.readJson(response), retryAfter };
+    return {
+      status: response.status,
+      body: typeof body === 'string' ? parseJson(body) : body,
+      retryAfter,
+    };
   }
 
   private async waitFor(
+    op: OperationId,
     req: CallRequest,
     meta: CallMeta,
     first: { status: number; body: unknown; retryAfter?: number }
@@ -226,19 +254,45 @@ export class Core {
     let delay = POLL_START_MS;
     for (;;) {
       if (isFinal(current.body, wait)) return current.body;
-      if (this.now() >= deadline) {
+      const left = deadline - this.now();
+      if (left <= 0) {
         throw new EigenPalTimeoutError(
           'The wait ran out; the record is in `.record`.',
           current.body
         );
       }
-      await this.sleep(delay, req.signal);
+      await this.sleep(Math.min(delay, left), req.signal);
       delay = Math.min(POLL_MAX_MS, Math.round(delay * 1.5));
       const key = wait.idParam ?? 'id';
       const id = (current.body as { id?: string }).id ?? req.path?.[key];
       const path = { ...req.path, [key]: id! };
-      current = await this.send(wait.poll, { path, signal: req.signal }, {});
+      // Reading a record again asks for the same parts of it (`expand`).
+      const query = wait.poll === op ? req.query : undefined;
+      current = await this.send(wait.poll, { path, query, signal: req.signal }, {});
     }
+  }
+
+  /**
+   * A download may be answered with a redirect to signed storage. `fetch` takes the API key off a
+   * request to another origin, but not the caller's `defaultHeaders`, which may hold a token too:
+   * that request is made here, without any of them.
+   */
+  private async fetchAnswer(url: string, init: RequestInit, binary = false): Promise<Response> {
+    if (!binary || !this.hasCallerHeaders) return this.fetchImpl(new Request(url, init));
+    let from = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = await this.fetchImpl(new Request(from, { ...init, redirect: 'manual' }));
+      // Browsers do not say where a redirect leads, so there `fetch` follows it.
+      if (response.type === 'opaqueredirect') return this.fetchImpl(new Request(from, init));
+      const location = REDIRECTS.has(response.status) && response.headers.get('location');
+      if (!location) return response;
+      await response.body?.cancel();
+      const next = new URL(location, from);
+      if (next.origin !== new URL(from).origin)
+        return this.fetchImpl(new Request(next, { signal: init.signal }));
+      from = next.href;
+    }
+    throw new TypeError('Too many redirects.');
   }
 
   /** `baseUrl` + `/v1/...`, without a doubled `/api/v1` or `/v1`. */
@@ -254,7 +308,11 @@ export class Core {
     return withQuery(joined, query);
   }
 
-  async fetchWithRetries(
+  /**
+   * Send with retries and take the answer with `read`: an answer that breaks off or stalls while
+   * it is read counts as a lost one.
+   */
+  async fetchWithRetries<T>(
     method: string,
     url: string,
     body: unknown,
@@ -263,49 +321,49 @@ export class Core {
       idempotent: boolean;
       headers?: Record<string, string>;
       binary?: boolean;
-    }
-  ): Promise<Response> {
+    },
+    read: (response: Response) => Promise<T>
+  ): Promise<{ response: Response; body: T }> {
     for (let attempt = 0; ; attempt++) {
       const canRetry = attempt < this.maxRetries;
       let response: Response;
       // The request timeout holds also when the caller passes a signal: either one ends the request.
       const timeout = AbortSignal.timeout(this.timeoutMs);
       const signal = options.signal ? anySignal([options.signal, timeout]) : timeout;
+      const retryOrThrow = async (err: unknown) => {
+        const timedOut = isAbort(err) && timeout.aborted;
+        if (options.signal?.aborted || (isAbort(err) && !timedOut)) throw err;
+        if (!options.idempotent || !canRetry) throw timedOut ? new EigenPalTimeoutError() : err;
+        await this.sleep(backoff(attempt), options.signal);
+      };
       try {
-        response = await this.fetchImpl(
-          new Request(url, {
+        response = await this.fetchAnswer(
+          url,
+          {
             method,
             headers: { ...this.headers, ...contentType(body), ...options.headers },
             body: encodeBody(body),
             signal,
             ...(isStream(body) ? { duplex: 'half' } : {}),
-          } as RequestInit)
+          } as RequestInit,
+          options.binary
         );
       } catch (err) {
-        if (isAbort(err) && timeout.aborted && !options.signal?.aborted) {
-          if (options.idempotent && canRetry) {
-            await this.sleep(backoff(attempt));
-            continue;
-          }
-          throw new EigenPalTimeoutError();
-        }
-        if (isAbort(err)) throw err;
-        if (options.idempotent && canRetry) {
-          await this.sleep(backoff(attempt));
-          continue;
-        }
-        throw err;
+        await retryOrThrow(err);
+        continue;
       }
       const retriable = options.idempotent
         ? response.status >= 500 || response.status === 429
         : response.status === 429 ||
           (response.status === 503 && response.headers.has('retry-after'));
       if (retriable && canRetry) {
-        await this.sleep(retryDelay(response, attempt));
+        await this.sleep(retryDelay(response, attempt), options.signal);
         continue;
       }
       if (!response.ok) {
-        assertApiHost(response);
+        // A gateway answers 413, 429 and 5xx with a page of its own; those keep their error class.
+        if (response.status !== 413 && response.status !== 429 && response.status < 500)
+          assertApiHost(response);
         const envelope = (await response.json().catch(() => undefined)) as
           ApiErrorEnvelope | undefined;
         throw errorFromResponse(
@@ -315,14 +373,12 @@ export class Core {
         );
       }
       assertApiHost(response, options.binary);
-      return response;
+      try {
+        return { response, body: await read(response) };
+      } catch (err) {
+        await retryOrThrow(err);
+      }
     }
-  }
-
-  private async readJson(response: Response): Promise<unknown> {
-    if (response.status === 204) return null;
-    const text = await response.text();
-    return text ? JSON.parse(text) : null;
   }
 
   /** The API key (for upload helpers that talk to the same host). */
@@ -330,6 +386,18 @@ export class Core {
     return `Bearer ${this.apiKey}`;
   }
 }
+
+/** Whether an answer is a file and not the JSON of a route. A file that is itself JSON is parsed. */
+function isFileAnswer(response: Response): boolean {
+  const type = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (/[/+]json\b/.test(type)) return false;
+  return (
+    response.headers.has('content-disposition') || !(type === '' || type.startsWith('text/plain'))
+  );
+}
+
+const readText = (response: Response) => response.text();
+const parseJson = (text: string): unknown => (text ? JSON.parse(text) : null);
 
 function isFinal(record: unknown, wait: WaitSpec): boolean {
   const r = record as Record<string, unknown> | null;
@@ -395,6 +463,8 @@ function encodeBody(body: unknown): BodyInit | undefined {
 function assertApiHost(response: Response, binary = false): void {
   const type = response.headers.get('content-type')?.toLowerCase() ?? '';
   if (!type.includes('html')) return;
+  // A file of the API that is itself HTML: only the API names the file it sends.
+  if (binary && response.ok && response.headers.has('content-disposition')) return;
   throw new EigenPalError(
     `Expected a ${binary ? 'binary' : 'JSON'} response from the API but got Content-Type "${type}". ` +
       'This usually means `baseUrl` points at a non-API host (the marketing site or a proxy). ' +

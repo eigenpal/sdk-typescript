@@ -4,7 +4,12 @@
  * the table (`core.request(opId, ...)`), never a path string.
  */
 import { DEFAULT_WAIT_TIMEOUT_MS, type Core } from './core.js';
-import { EigenPalError, EigenPalNotFoundError, EigenPalTimeoutError } from './errors.js';
+import {
+  EigenPalConflictError,
+  EigenPalError,
+  EigenPalNotFoundError,
+  EigenPalTimeoutError,
+} from './errors.js';
 import {
   AnonymizeBatchesResource as AnonymizeBatchesBase,
   DatasetsReviewsResource as DatasetsReviewsBase,
@@ -30,7 +35,15 @@ import type {
   RunEventsResponse,
   File as UploadedFile,
 } from './generated/types.gen.js';
-import { isFileInput, resolveFileBlob, type FileInput } from './lib/files.js';
+import {
+  isFileInput,
+  isUnnamedFile,
+  resolveFileBlob,
+  unnamedFileError,
+  type FileInput,
+} from './lib/files.js';
+import { runEventReader } from './shared/run-events.js';
+import { keptSmtpConnection } from './shared/smtp.js';
 import { sendFormWithFile, uploadFile, type UploadOptions } from './upload-file.js';
 
 type Signal = { signal?: AbortSignal };
@@ -47,10 +60,11 @@ export async function waitUntil<T>(
   let record = options.first ?? (await read());
   let delay = 2_000;
   while (!done(record)) {
-    if (core.now() >= deadline) {
+    const left = deadline - core.now();
+    if (left <= 0) {
       throw new EigenPalTimeoutError('The wait ran out; the record is in `.record`.', record);
     }
-    await core.sleep(delay, options.signal);
+    await core.sleep(Math.min(delay, left), options.signal);
     delay = Math.min(5_000, Math.round(delay * 1.5));
     record = await read();
   }
@@ -65,37 +79,35 @@ export const runSettled = (run: { state?: string }) => RUN_FINAL.has(String(run.
 export class Runs extends RunsBase {
   /**
    * The run's events, oldest first, every page. With `follow`, keeps reading
-   * until the run is final (the CLI's `runs logs --follow`).
+   * until the run is final (the CLI's `runs logs --follow`). Each event comes
+   * once; one that is stored late comes after the newer ones already returned.
    */
   async *logs(
     run: string,
     options: { cursor?: string; follow?: boolean; pollMs?: number } & Signal = {}
   ): AsyncGenerator<RunEvent> {
-    let cursor = options.cursor;
+    const events = runEventReader(
+      (cursor) =>
+        this.core.request<RunEventsResponse>('runs.events.list', {
+          path: { id: run },
+          query: { cursor },
+          signal: options.signal,
+        }),
+      options.cursor
+    );
+    yield* events.all();
+    if (!options.follow) return;
     for (;;) {
-      const page = await this.core.request<RunEventsResponse>('runs.events.list', {
-        path: { id: run },
-        query: { cursor },
-        signal: options.signal,
-      });
-      yield* page.data;
-      cursor = page.nextCursor ?? cursor;
-      if (page.nextCursor && page.data.length > 0) continue;
-      if (!options.follow) return;
       const current = await this.core.request<Run>('runs.get', {
         path: { id: run },
         signal: options.signal,
       });
       if (runSettled(current)) {
-        const rest = await this.core.request<RunEventsResponse>('runs.events.list', {
-          path: { id: run },
-          query: { cursor },
-          signal: options.signal,
-        });
-        yield* rest.data;
+        yield* events.all();
         return;
       }
       await this.core.sleep(options.pollMs ?? 2_000, options.signal);
+      yield* events.recent();
     }
   }
 
@@ -110,7 +122,7 @@ export class Runs extends RunsBase {
     });
     const wanted = options.paths?.length
       ? listed.data.filter((a) =>
-          options.paths!.some((p) => a.path === p || a.path.startsWith(`${p}/`))
+          options.paths!.some((p) => a.path === p || a.path.startsWith(p.replace(/\/*$/, '/')))
         )
       : listed.data;
     const out: Array<{ path: string; content: Blob }> = [];
@@ -200,20 +212,31 @@ export class DatasetsReviews extends DatasetsReviewsBase {
     options: { text: string; field?: string } & Signal
   ): Promise<unknown> {
     const automation = await this.#automationOf(review, options.signal);
-    const detail = await this.#read(automation, review, options.signal);
-    const item = detail.items.find((i) => i.exampleName === example || i.id === example);
-    if (!item) {
-      throw new EigenPalError(`Example ${example} is not in review ${review}.`, { status: 0 });
+    const send = async () => {
+      const detail = await this.#read(automation, review, options.signal);
+      const item = detail.items.find((i) => i.exampleName === example || i.id === example);
+      if (!item) {
+        throw new EigenPalError(`Example ${example} is not in review ${review}.`, { status: 0 });
+      }
+      return this.core.request('automations.datasetReviewRequests.updateItem', {
+        path: { id: automation, reviewId: review, itemId: item.id },
+        body: {
+          action: 'comment',
+          comment: options.text,
+          ...(options.field ? { fieldPath: options.field } : {}),
+          expectedUpdatedAt: item.updatedAt,
+        },
+        signal: options.signal,
+      });
+    };
+    try {
+      return await send();
+    } catch (error) {
+      // Someone changed the example between the read and the write. A comment only adds,
+      // so read it again once and send it for the example as it is now.
+      if (error instanceof EigenPalConflictError) return send();
+      throw error;
     }
-    return this.core.request('automations.datasetReviewRequests.updateItem', {
-      path: { id: automation, reviewId: review, itemId: item.id },
-      body: {
-        action: 'comment',
-        comment: options.text,
-        ...(options.field ? { fieldPath: options.field } : {}),
-      },
-      signal: options.signal,
-    });
   }
 
   /** Close a review; open decisions stay as they are. */
@@ -231,7 +254,11 @@ export class DatasetsReviews extends DatasetsReviewsBase {
 type EmailServerOptions<T = EmailServerCreateBody> = T extends unknown ? Omit<T, 'name'> : never;
 
 export class EmailServers extends EmailServersBase {
-  /** Create the server of this name, or update it (secrets are write-only). */
+  /**
+   * Create the server of this name, or update it (secrets are write-only). An update of the same
+   * SMTP host keeps the stored `port` and `security` when they are left out; a new port that
+   * usually goes with another `security` throws until you name that too.
+   */
   async set(name: string, config: EmailServerOptions & Signal): Promise<EmailServer> {
     const { signal, ...fields } = config;
     let cursor: string | undefined;
@@ -240,11 +267,13 @@ export class EmailServers extends EmailServersBase {
         query: { limit: 100, cursor },
         signal,
       });
-      const found = page.data.find((s) => (s as { name?: string }).name === name);
+      const found = page.data.find((s) => s.name === name);
       if (found) {
+        const { kept, problem } = keptSmtpConnection(found, fields);
+        if (problem) throw new EigenPalError(problem, { status: 0 });
         return this.core.request<EmailServer>('emailServers.update', {
-          path: { id: (found as { id: string }).id },
-          body: fields,
+          path: { id: found.id },
+          body: { ...fields, ...kept },
           signal,
         });
       }
@@ -283,6 +312,16 @@ const ANONYMIZER_SETTLED = new Set(['ready', 'reviewed', 'failed']);
 export const batchSettled = (batch: AnonymizerBatch) =>
   batch.documents.every((d) => ANONYMIZER_SETTLED.has(String(d.status)));
 
+/** Refuse files without a name, before the first one is sent. */
+export function checkAnonymizerFiles(files: AnonymizeFile | AnonymizeFile[]): void {
+  for (const [index, entry] of (Array.isArray(files) ? files : [files]).entries()) {
+    const { file, filename } = Object(entry) as { file?: unknown; filename?: string };
+    // The name beside a file is enough, but not beside raw bytes: those are no file input.
+    if (isUnnamedFile(entry) || (isUnnamedFile(file) && !(filename && isFileInput(file))))
+      throw unnamedFileError(`File ${index + 1}`);
+  }
+}
+
 /** Upload files into a batch, one request each, in order (the order is their position). */
 export async function addAnonymizerFiles(
   core: Core,
@@ -291,6 +330,7 @@ export async function addAnonymizerFiles(
   signal?: AbortSignal
 ): Promise<AnonymizerDocument[]> {
   const list = Array.isArray(files) ? files : [files];
+  checkAnonymizerFiles(files);
   const added: AnonymizerDocument[] = [];
   for (const entry of list) {
     const wrapped = !isFileInput(entry) && typeof entry === 'object' && entry && 'file' in entry;

@@ -105,7 +105,11 @@ export class EigenPalRateLimitError extends EigenPalError {
 
 export class EigenPalServerError extends EigenPalError {
   constructor(status: number, envelope?: ApiErrorEnvelope) {
-    super(said(envelope, 'internal server error'), { status, envelope });
+    // Without the API's own answer, a gateway in front of it spoke.
+    const unsaid = [502, 503, 504].includes(status)
+      ? `the server is not answering (HTTP ${status}): it is restarting or overloaded, or a proxy cannot reach it; try again shortly`
+      : 'internal server error';
+    super(said(envelope, unsaid), { status, envelope });
     this.name = 'EigenPalServerError';
   }
 }

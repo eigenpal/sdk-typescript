@@ -11,6 +11,7 @@ export const OPERATIONS = {
   'automations.datasetReviewRequests.create': {
     method: 'POST',
     path: '/v1/automations/{id}/dataset-review-requests',
+    idempotent: false,
   },
   'automations.datasetReviewRequests.get': {
     method: 'GET',
@@ -31,6 +32,7 @@ export const OPERATIONS = {
   'automations.datasetReviewRequests.updateItem': {
     method: 'PATCH',
     path: '/v1/automations/{id}/dataset-review-requests/{reviewId}/items/{itemId}',
+    idempotent: false,
   },
   'automations.email.deliveries': {
     method: 'GET',
@@ -74,7 +76,11 @@ export const OPERATIONS = {
     method: 'PUT',
     path: '/v1/automations/{id}/webhook/signing-secret',
   },
-  'automations.webhook.test': { method: 'POST', path: '/v1/automations/{id}/webhook/test' },
+  'automations.webhook.test': {
+    method: 'POST',
+    path: '/v1/automations/{id}/webhook/test',
+    idempotent: false,
+  },
   'automations.webhook.verifyToken.clear': {
     method: 'DELETE',
     path: '/v1/automations/{id}/webhook/verify-token',
@@ -88,11 +94,11 @@ export const OPERATIONS = {
   'emailServers.delete': { method: 'DELETE', path: '/v1/email-servers/{id}' },
   'emailServers.get': { method: 'GET', path: '/v1/email-servers/{id}' },
   'emailServers.list': { method: 'GET', path: '/v1/email-servers' },
-  'emailServers.test': { method: 'POST', path: '/v1/email-servers/{id}/test' },
+  'emailServers.test': { method: 'POST', path: '/v1/email-servers/{id}/test', idempotent: false },
   'emailServers.update': { method: 'PATCH', path: '/v1/email-servers/{id}' },
   'experiments.resolve': { method: 'GET', path: '/v1/experiments/{experimentId}' },
   'files.content.get': { method: 'GET', path: '/v1/files/{id}/content' },
-  'files.create': { method: 'POST', path: '/v1/files' },
+  'files.create': { method: 'POST', path: '/v1/files', idempotent: false },
   'files.delete': { method: 'DELETE', path: '/v1/files/{id}' },
   'files.get': { method: 'GET', path: '/v1/files/{id}' },
   'files.uploads.abort': { method: 'DELETE', path: '/v1/files/uploads/{uploadId}' },
@@ -101,7 +107,7 @@ export const OPERATIONS = {
     path: '/v1/files/uploads/{uploadId}/chunks/{chunkIndex}',
   },
   'files.uploads.complete': { method: 'POST', path: '/v1/files/uploads/{uploadId}/complete' },
-  'files.uploads.create': { method: 'POST', path: '/v1/files/uploads', idempotent: false },
+  'files.uploads.create': { method: 'POST', path: '/v1/files/uploads' },
   'files.uploads.get': { method: 'GET', path: '/v1/files/uploads/{uploadId}' },
   'files.uploads.parts.list': { method: 'GET', path: '/v1/files/uploads/{uploadId}/parts' },
   'files.uploads.parts.presign': { method: 'POST', path: '/v1/files/uploads/{uploadId}/parts' },

@@ -25,14 +25,17 @@ import {
   isFileInput,
   isPathFileInput,
   isReadStream,
+  isUnnamedFile,
   resolveFileBlob,
   statUploadSize,
+  unnamedFileError,
   type FileInput,
 } from './lib/files.js';
 import { DEFAULT_MULTIPART_MAX_BYTES, keysRequiringPreUpload } from './lib/upload-limits.js';
 import {
   addAnonymizerFiles,
   batchSettled,
+  checkAnonymizerFiles,
   RESOURCE_IMPLS,
   runSettled,
   waitUntil,
@@ -166,7 +169,7 @@ export class EigenPalClient extends EigenPalClientBase {
       automation: address.automation,
       version: options.version ?? address.version,
       // The server holds a short run's answer, so it often returns in one call.
-      wait: wait ? SERVER_HOLD_SECONDS : undefined,
+      wait: wait ? holdSeconds(this.core.timeoutMs, options.timeoutMs) : undefined,
     };
     const extra = {
       tags: options.tags,
@@ -176,6 +179,7 @@ export class EigenPalClient extends EigenPalClientBase {
     const body = hasFileInput(prepared)
       ? (await buildRunMultipart({ ...start, ...extra, input: prepared })).formData
       : buildRunJsonBody(start, prepared, extra);
+    const startedAt = this.core.now();
     const started = await this.core.request<Run | RunAccepted>('runs.start', {
       body,
       signal: options.signal,
@@ -187,7 +191,12 @@ export class EigenPalClient extends EigenPalClientBase {
       () =>
         this.core.request<Run>('runs.get', { path: { id: started.id }, signal: options.signal }),
       runSettled,
-      options
+      {
+        signal: options.signal,
+        ...(options.timeoutMs !== undefined && {
+          timeoutMs: options.timeoutMs - (this.core.now() - startedAt),
+        }),
+      }
     );
   }
 
@@ -334,7 +343,8 @@ export class EigenPalClient extends EigenPalClientBase {
 
   /**
    * Any route of the API reference, by method and path (`/v1/...`): the
-   * escape hatch, as `eigenpal api`.
+   * escape hatch, as `eigenpal api`. Answers the parsed JSON, or a `Blob` when
+   * the route answers a file that is not JSON.
    */
   api(
     method: string,
@@ -350,6 +360,9 @@ export class EigenPalClient extends EigenPalClientBase {
 
   /** Upload files that would push the multipart run body over the limit; keep the rest inline. */
   async #prepareRunFileInputs(input: RunInput, signal?: AbortSignal): Promise<RunInput> {
+    for (const [key, value] of Object.entries(input ?? {})) {
+      if (isUnnamedFile(value)) throw unnamedFileError(`The file for input "${key}"`);
+    }
     if (!hasFileInput(input)) return input;
     const resolved: Array<{ key: string; file: FileInput; filename: string; size: number }> = [];
     for (const [key, value] of Object.entries(input)) {
@@ -401,6 +414,7 @@ export class EigenPalClient extends EigenPalClientBase {
     files: AnonymizeFile | AnonymizeFile[],
     options: AnonymizeOptions = {}
   ): Promise<AnonymizerBatch> {
+    checkAnonymizerFiles(files);
     const created = await this.core.request<{ id: string }>('tools.anonymize.batches.create', {
       body: { name: options.name, keepOriginalNames: options.keepOriginalNames },
       signal: options.signal,
@@ -416,8 +430,17 @@ export class EigenPalClient extends EigenPalClientBase {
   }
 }
 
-/** Seconds the server holds a run start before answering `202`. */
+/** Most seconds the server is asked to hold a run start before it answers `202`. */
 const SERVER_HOLD_SECONDS = 30;
+
+/**
+ * How long the server may hold a run start: well within the request's own timeout, or the answer
+ * with the run's id is lost, and no longer than the caller waits. Undefined: not at all.
+ */
+function holdSeconds(requestTimeoutMs: number, waitTimeoutMs = Infinity): number | undefined {
+  const seconds = Math.min(SERVER_HOLD_SECONDS, requestTimeoutMs / 2000, waitTimeoutMs / 1000);
+  return Math.max(0, Math.floor(seconds)) || undefined;
+}
 
 /** `[<project>/]<automation>[@<version>]`, as the CLI writes it. The server checks the parts. */
 function parseAddress(text: string): { project?: string; automation: string; version?: string } {

@@ -3,6 +3,10 @@
 Workflows and agents are automations, named by their folder in the project. The project's files live in Git; the SDK reads what is live and drives releases, as the CLI does.
 
 ```ts
+import { EigenPalClient } from '@eigenpal/sdk';
+
+const client = new EigenPalClient({ project: 'finance-ops' });
+
 const page = await client.automations.list();
 const automation = await client.automations.get('invoice-extract');
 const status = await client.status(); // what each environment runs
@@ -15,16 +19,18 @@ are active. `settings.triggers` holds the options declared in code, including
 paused aliases and mappings. Settings can be absent before the first live build.
 Edit them in `agent.ts` or `workflow.ts` and release the project.
 
-The client uses its configured project to resolve names. Pass an automation id
-or override the project when two projects have the same automation name.
+The client adds its configured project to these calls. For an automation of
+another project, pass `project` in every call, also when you pass the automation
+id: an id is only found in its own project.
 
 ```ts
-const intake = await client.automations.get('intake', { project: 'finance' });
+const project = 'finance';
+const intake = await client.automations.get('intake', { project });
 console.log(intake.triggers.email, intake.settings?.triggers.email?.inputMapping);
 
-for await (const alias of client.automations.email.list(intake.id)) {
+for await (const alias of client.automations.email.list(intake.id, { project })) {
   console.log(alias.email, alias.receives);
-  const recent = await client.automations.email.deliveries(intake.id, alias.id);
+  const recent = await client.automations.email.deliveries(intake.id, alias.id, { project });
   for (const delivery of recent.data) {
     console.log(delivery.status, delivery.runId);
     if (delivery.runId && delivery.status === 'reply_failed') {
@@ -43,8 +49,11 @@ effects. It skips sender authentication and deduplication. Test the connection
 from the sending service to check both.
 
 ```ts
-const hooks = await client.webhooks.deliveries(intake.id);
-const test = await client.webhooks.test(intake.id, { body: { event: 'invoice' } });
+const hooks = await client.webhooks.deliveries(intake.id, { project });
+const test = await client.webhooks.test(intake.id, {
+  project,
+  body: { event: 'invoice' },
+});
 console.log(hooks.data.length, test.outcome, test.runId);
 ```
 
@@ -83,3 +92,5 @@ await client.emailServers.set('billing', {
   fromName: 'Billing',
 });
 ```
+
+`client.emailServers.set` creates the server or updates the one of that name. When you update an SMTP server and leave out `port` and `security`, the stored ones stay. Name both when you change the host or `security`. A new port alone also asks for `security` when the two rarely go together, such as port 465 on a `starttls` server.

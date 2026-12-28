@@ -12,10 +12,13 @@ Every API error is an `EigenPalError` with `status`, `code` (the server's stable
 | `EigenPalPayloadTooLargeError` | 413                                                                |
 | `EigenPalRateLimitError`       | 429 (`retryAfter` seconds)                                         |
 | `EigenPalServerError`          | 5xx                                                                |
+| `EigenPalError`                | any other, such as 402 (no credits) or 415 (file type)             |
 | `EigenPalTimeoutError`         | a request or a wait ran out (`record`: the last record a wait saw) |
 
 ```ts
-import { EigenPalError, EigenPalTimeoutError } from '@eigenpal/sdk';
+import { EigenPalClient, EigenPalError, EigenPalTimeoutError } from '@eigenpal/sdk';
+
+const client = new EigenPalClient({ project: 'finance-ops' });
 
 try {
   await client.release('patch');

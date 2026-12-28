@@ -1,6 +1,10 @@
 # Evaluation
 
 ```ts
+import { EigenPalClient } from '@eigenpal/sdk';
+
+const client = new EigenPalClient({ project: 'finance-ops' });
+
 // Run the dataset as an experiment and wait for the scores, as `eigenpal eval`.
 const experiment = await client.eval('invoice-extract', { examples: ['eur', 'usd'] });
 console.log(experiment.state, experiment.passedCount, experiment.failedCount);

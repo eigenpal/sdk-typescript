@@ -18,9 +18,12 @@ import {
   isFileDescriptor,
   isFileInput,
   isPathFileInput,
+  isReadStream,
   isStreamFactoryFileInput,
+  isUnnamedFile,
   resolveFileBlob,
   statUploadSize,
+  unnamedFileError,
   type FileInput,
 } from './lib/files.js';
 import {
@@ -338,8 +341,12 @@ async function resolveUploadableSource(
   file: UploadableFile,
   filenameOption?: string
 ): Promise<ResolvedUploadSource> {
+  // A Node stream without a path cannot be uploaded even with a name: that is said below.
+  if (!filenameOption && isUnnamedFile(file) && !isReadStream(file)) {
+    throw unnamedFileError('The file');
+  }
   if (file instanceof Uint8Array) {
-    const filename = filenameOption || 'file';
+    const filename = filenameOption!;
     return {
       filename,
       contentType: 'application/octet-stream',
@@ -352,7 +359,7 @@ async function resolveUploadableSource(
     };
   }
   if (file instanceof ArrayBuffer) {
-    const filename = filenameOption || 'file';
+    const filename = filenameOption!;
     const bytes = new Uint8Array(file);
     return {
       filename,
@@ -367,14 +374,14 @@ async function resolveUploadableSource(
   }
 
   if (!isFileInput(file)) {
-    throw new Error('filename is required when uploading a Blob');
+    throw new Error("Not a file. Pass { path }, a Blob or File, or toFile(bytes, 'invoice.pdf').");
   }
 
   if (typeof Blob !== 'undefined' && file instanceof Blob) {
     const filename =
       filenameOption ??
       (typeof File !== 'undefined' && file instanceof File ? file.name : undefined);
-    if (!filename) throw new Error('filename is required when uploading a Blob');
+    if (!filename) throw unnamedFileError('The file');
     return {
       filename,
       contentType: file.type || 'application/octet-stream',
