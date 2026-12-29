@@ -157,6 +157,8 @@ export class ProjectsResource {
         rootDirectory: options.dir,
         trackedBranch: options.branch,
         fromBranch: options.fromBranch,
+        starter: options.starter,
+        starterReplace: options.starterReplace,
         provider: options.provider,
       },
       signal: options.signal,
