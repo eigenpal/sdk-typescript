@@ -691,7 +691,7 @@ export class ReviewsResource {
       run?: {
         /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
         source: 'live' | 'draft' | 'preview';
-        /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
+        /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, `cron`, ...). */
         trigger: string | null;
         /** When the run was started. */
         startedAt: string;
@@ -732,7 +732,7 @@ export class ReviewsResource {
         run?: {
           /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
           source: 'live' | 'draft' | 'preview';
-          /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
+          /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, `cron`, ...). */
           trigger: string | null;
           /** When the run was started. */
           startedAt: string;
@@ -750,6 +750,7 @@ export class ReviewsResource {
           automation: options.automation,
           queueId: options.queueId,
           status: options.status,
+          production: options.production,
           waitingBefore: options.waitingBefore,
           limit: options.limit,
           cursor: options.cursor,

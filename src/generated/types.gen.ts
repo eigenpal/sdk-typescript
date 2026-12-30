@@ -406,6 +406,10 @@ export type AutomationTriggers = {
   api: boolean;
   email?: AutomationEmailTrigger;
   webhook?: AutomationWebhookTrigger;
+  cron?: {
+    schedule: string[];
+    enabled: boolean;
+  };
 };
 
 export type AutomationTriggerState = {
@@ -417,6 +421,8 @@ export type AutomationTriggerState = {
   email: boolean;
   /** Runs started by its webhook. */
   webhook: boolean;
+  /** Runs started on its schedule. */
+  cron: boolean;
 };
 
 export type AutomationWebhookTrigger = {
@@ -1283,6 +1289,8 @@ export type ExecutionObservability = {
       correlationId: string;
     };
     userMessage: string;
+    /** The whole error of a failed agent run: its messages, stack and command output, secrets masked. For people, not for code. Absent when the message says everything. */
+    trace?: string;
     occurredAt: string;
   };
   derived: boolean;
@@ -2496,7 +2504,7 @@ export type ReviewList = {
     run?: {
       /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
       source: 'live' | 'draft' | 'preview';
-      /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
+      /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, `cron`, ...). */
       trigger: string | null;
       /** When the run was started. */
       startedAt: string;
@@ -2544,7 +2552,7 @@ export type ReviewTaskDetail = {
   run?: {
     /** What the run ran: the live release, a draft (`eigenpal run` or the editor) or a branch or pull request preview. */
     source: 'live' | 'draft' | 'preview';
-    /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, ...). */
+    /** How the run started (`api`, `cli`, `manual`, `email`, `webhook`, `cron`, ...). */
     trigger: string | null;
     /** When the run was started. */
     startedAt: string;
@@ -3320,7 +3328,7 @@ export type RunTraceResponse = {
 };
 
 export type RunTrigger = {
-  type: 'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'eval' | 'workflow' | null;
+  type: 'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'cron' | 'eval' | 'workflow' | null;
   by: {
     id: string;
     name: string | null;
@@ -3910,9 +3918,10 @@ export interface RunsListOptions {
     | 'manual'
     | 'webhook'
     | 'email'
+    | 'cron'
     | 'eval'
     | 'workflow'
-    | Array<'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'eval' | 'workflow'>;
+    | Array<'api' | 'cli' | 'manual' | 'webhook' | 'email' | 'cron' | 'eval' | 'workflow'>;
   /** Only runs these users started (user ids), or `__system__` for runs no user started. */
   triggeredBy?: string | string[];
   batchId?: string;
@@ -4084,6 +4093,8 @@ export interface ReviewsListOptions {
   queueId?: string;
   /** Which tasks: `pending` (the queue of runs waiting for a person, oldest first; the default), `approved`, `rejected`, `cancelled`, or `all`. Decided and `all` lists are newest first and name the reviewer. */
   status?: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'all';
+  /** true leaves out the reviews of drafts, branch previews and experiments, and those another app sent: the ones `GET /api/v1/runs/health` counts. Default false. */
+  production?: boolean;
   waitingBefore?: string;
   limit?: number;
   /** The `nextCursor` of the page before. */

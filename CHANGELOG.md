@@ -1,5 +1,12 @@
 # @eigenpal/sdk
 
+## 1.3.9
+
+### Patch Changes
+
+- 83ea591: The TypeScript and Python SDKs know the trigger `cron`: in `triggers` and `settings.triggers` of an automation, as the trigger type of a run, and as a filter when you list runs.
+- 9064092: `reviews.list` takes `production`: only the reviews of production runs, without those of drafts, branch previews and experiments.
+
 ## 1.3.3
 
 ### Patch Changes
